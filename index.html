@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RoboCal · ปฏิทินแข่งขันหุ่นยนต์</title>
+  <meta name="description" content="ปฏิทินและแดชบอร์ดรวมรายการแข่งขันหุ่นยนต์ในแต่ละเดือน พร้อมสถานที่ ช่วงรับสมัคร ประเภทการแข่งขัน และการแจ้งเตือนก่อนถึงกำหนด">
+  <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1218" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+
+  <!-- PWA / iOS -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RoboCal">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/app.css">
+
+  <script>
+    // ใช้ธีมที่ผู้ใช้เลือกไว้ก่อนวาดหน้า เพื่อไม่ให้หน้าจอกะพริบ
+    try { var t = localStorage.getItem('robocal.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <script src="js/core.js"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#view">ข้ามไปยังเนื้อหาหลัก</a>
+
+  <div class="app">
+    <!-- แถบด้านข้าง (จอใหญ่) -->
+    <aside class="sidebar" aria-label="เมนูหลัก">
+      <a class="brand" href="#/">
+        <img src="icons/favicon.svg" alt="" width="36" height="36">
+        <span><strong>RoboCal</strong><small>ปฏิทินแข่งขันหุ่นยนต์</small></span>
+      </a>
+      <nav class="side-nav" data-nav></nav>
+      <div class="side-foot">
+        <button class="btn btn-soft btn-block" type="button" data-action="install" hidden></button>
+        <p class="muted small" data-updated></p>
+      </div>
+    </aside>
+
+    <!-- แถบด้านบน (มือถือ / แท็บเล็ต) -->
+    <header class="appbar">
+      <a class="brand" href="#/" aria-label="RoboCal หน้าแรก">
+        <img src="icons/favicon.svg" alt="" width="30" height="30">
+        <strong>RoboCal</strong>
+      </a>
+      <div class="appbar-actions">
+        <button class="icon-btn" type="button" data-action="refresh" aria-label="อัปเดตข้อมูล"></button>
+        <a class="icon-btn" href="#/alerts" aria-label="การแจ้งเตือน" data-bell></a>
+      </div>
+    </header>
+
+    <main id="view" class="main" tabindex="-1" aria-live="polite" aria-busy="true">
+      <div class="page"><div class="skeleton-hero"></div></div>
+    </main>
+
+    <!-- แถบเมนูด้านล่าง (มือถือ) -->
+    <nav class="bottomnav" aria-label="เมนูหลัก" data-nav></nav>
+  </div>
+
+  <div class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <div class="tooltip" role="tooltip" id="tooltip" hidden></div>
+
+  <noscript>
+    <p style="padding:24px;font-family:sans-serif">กรุณาเปิดใช้งาน JavaScript เพื่อใช้งานแอปพลิเคชันนี้</p>
+  </noscript>
+</body>
+</html>

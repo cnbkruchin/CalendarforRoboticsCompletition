@@ -1,0 +1,111 @@
+// ทดสอบตรรกะหลัก: node --test tests/   (ตั้ง TZ=Asia/Bangkok ผ่าน npm test)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import C from '../scripts/load-core.mjs';
+
+const comp = (over = {}) => ({
+  id: 'x', name: 'Test Cup',
+  registration: { open: '2026-11-01', close: '2026-12-02' },
+  event: { start: '2026-12-19', end: '2026-12-20' },
+  categories: [{ name: 'Sumo', type: 'sumo' }],
+  ...over,
+});
+const at = (s) => C.parseDate(s);
+
+test('parseDate: วันที่ล้วนและวันที่พร้อมเวลา', () => {
+  assert.equal(C.parseDate('2026-12-02').getHours(), 0);
+  assert.equal(C.parseDate('2026-12-02', true).getHours(), 23);
+  const t = C.parseDate('2026-11-30T17:00');
+  assert.equal(t.getHours(), 17);
+  assert.equal(C.parseDate('bad'), null);
+});
+
+test('fmtDate ใช้ปี พ.ศ. และเดือนไทย', () => {
+  assert.equal(C.fmtDate(at('2026-12-19')), '19 ธ.ค. 2569');
+  assert.equal(C.fmtRange(at('2026-12-19'), at('2026-12-20')), '19–20 ธ.ค. 2569');
+  assert.equal(C.fmtRange(at('2027-01-30'), at('2027-02-01')), '30 ม.ค. – 1 ก.พ. 2570');
+});
+
+test('getStatus ครอบคลุมทุกช่วงเวลา', () => {
+  const c = comp();
+  assert.equal(C.getStatus(c, at('2026-10-20')).key, 'soon');
+  assert.equal(C.getStatus(c, at('2026-11-10')).key, 'open');
+  const closing = C.getStatus(c, at('2026-11-29'));
+  assert.equal(closing.key, 'closing');
+  assert.equal(closing.days, 3);
+  assert.equal(C.getStatus(c, C.parseDate('2026-12-02T23:30')).key, 'closing'); // ยังไม่หมดวัน
+  assert.equal(C.getStatus(c, at('2026-12-03')).key, 'closed');
+  assert.equal(C.getStatus(c, C.parseDate('2026-12-20T12:00')).key, 'ongoing');
+  assert.equal(C.getStatus(c, at('2026-12-21')).key, 'finished');
+  assert.equal(C.getStatus(comp({ status: 'cancelled' }), at('2026-11-10')).key, 'cancelled');
+  assert.equal(C.getStatus(comp({ registration: {} }), at('2026-11-10')).key, 'upcoming');
+});
+
+test('เวลาปิดรับสมัครที่ระบุชั่วโมง', () => {
+  const c = comp({ registration: { open: '2026-11-01', close: '2026-11-30T17:00' } });
+  assert.equal(C.getStatus(c, C.parseDate('2026-11-30T16:59')).key, 'closing');
+  assert.equal(C.getStatus(c, C.parseDate('2026-11-30T17:01')).key, 'closed');
+});
+
+test('computeAlerts: ใกล้ปิดรับ, เลยกำหนด, วันแข่ง', () => {
+  const now = at('2026-11-29');
+  const list = [
+    comp({ id: 'a' }),
+    comp({ id: 'b', registration: { open: '2026-10-01', close: '2026-11-27' }, event: { start: '2026-12-05' } }),
+    comp({ id: 'c', registration: { close: '2026-11-30' } }),
+    comp({ id: 'd', status: 'cancelled' }),
+  ];
+  const alerts = C.computeAlerts(list, now);
+  const find = (id, kind) => alerts.find((x) => x.comp.id === id && x.kind === kind);
+  assert.equal(find('a', 'reg-close').level, 'serious');
+  assert.equal(find('a', 'reg-close').days, 3);
+  assert.equal(find('b', 'reg-closed').level, 'overdue');
+  assert.equal(find('b', 'event').days, 6);
+  assert.equal(find('c', 'reg-close').level, 'critical');
+  assert.equal(find('c', 'reg-close').title, 'ปิดรับสมัครพรุ่งนี้');
+  assert.ok(!alerts.some((x) => x.comp.id === 'd'));
+  assert.equal(alerts[0].level, 'critical'); // เรียงตามความเร่งด่วน
+});
+
+test('notifyStep: เลือกขั้นการแจ้งเตือนที่เล็กที่สุดที่ผ่านมาแล้ว', () => {
+  const s = { leadDays: [7, 3, 1, 0] };
+  assert.equal(C.notifyStep({ kind: 'reg-close', days: 2 }, s), 'd3');
+  assert.equal(C.notifyStep({ kind: 'reg-close', days: 0 }, s), 'd0');
+  assert.equal(C.notifyStep({ kind: 'reg-close', days: 10 }, s), null);
+  assert.equal(C.notifyStep({ kind: 'reg-closed', days: -1 }, s), 'overdue');
+  assert.equal(C.notifyStep({ kind: 'reg-closed', days: -5 }, s), null);
+  assert.equal(C.notifyStep({ kind: 'reg-open', days: 0 }, { ...s, notifyOpen: false }), null);
+});
+
+test('runNotificationCheck ไม่แจ้งซ้ำ', async () => {
+  await C.kv.set('settings', { enabled: true, scope: 'all', leadDays: [7, 3, 1, 0] });
+  await C.kv.set('notified', {});
+  const shown = [];
+  const show = async (title) => { shown.push(title); };
+  const list = [comp({ id: 'a' })];
+  const n1 = await C.runNotificationCheck(list, show, at('2026-11-29'));
+  const n2 = await C.runNotificationCheck(list, show, C.parseDate('2026-11-29T18:00'));
+  assert.equal(n1, 1);
+  assert.equal(n2, 0);
+  assert.match(shown[0], /อีก 3 วันปิดรับสมัคร · Test Cup/);
+  const n3 = await C.runNotificationCheck(list, show, at('2026-12-01')); // ขั้นถัดไป (1 วัน)
+  assert.equal(n3, 1);
+});
+
+test('buildICS: มี VEVENT, VALARM, พับบรรทัดตาม 75 ไบต์', () => {
+  const ics = C.buildICS([comp()], { now: new Date(Date.UTC(2026, 10, 29)) });
+  assert.match(ics, /^BEGIN:VCALENDAR\r\n/);
+  assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 3);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261219/);
+  assert.match(ics, /DTEND;VALUE=DATE:20261221/);
+  assert.match(ics, /BEGIN:VALARM/);
+  for (const line of ics.split('\r\n')) assert.ok(Buffer.byteLength(line, 'utf8') <= 75, `บรรทัดยาวเกิน: ${line}`);
+});
+
+test('validate: ไฟล์ข้อมูลจริงผ่าน และจับข้อผิดพลาดได้', () => {
+  const data = JSON.parse(readFileSync(new URL('../data/competitions.json', import.meta.url)));
+  assert.deepEqual(C.validate(data).errors, []);
+  const bad = C.validate({ competitions: [{ id: 'Bad ID', name: '', event: {}, registration: { open: '2026-12-10', close: '2026-12-01' } }] });
+  assert.ok(bad.errors.length >= 3);
+});

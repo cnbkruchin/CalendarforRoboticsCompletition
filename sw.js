@@ -1,0 +1,173 @@
+/* RoboCal Service Worker — ทำงานออฟไลน์ + ตรวจกำหนดการและแจ้งเตือนในเบื้องหลัง */
+importScripts('./js/core.js');
+
+const VERSION = '1.0.0';
+const SHELL_CACHE = `robocal-shell-${VERSION}`;
+const DATA_CACHE = 'robocal-data';
+const RUNTIME_CACHE = 'robocal-runtime';
+const DATA_PATH = './data/competitions.json';
+
+const SHELL = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './css/app.css',
+  './js/core.js',
+  './js/app.js',
+  './js/state.js',
+  './js/ui.js',
+  './js/icons.js',
+  './js/charts.js',
+  './js/notify.js',
+  './js/github.js',
+  './js/views/dashboard.js',
+  './js/views/calendar.js',
+  './js/views/list.js',
+  './js/views/detail.js',
+  './js/views/alerts.js',
+  './js/views/settings.js',
+  './js/views/admin.js',
+  './icons/favicon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/badge-96.png',
+  './icons/apple-touch-icon.png',
+  DATA_PATH,
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    await cache.addAll(SHELL.filter((u) => u !== DATA_PATH).map((u) => new Request(u, { cache: 'reload' })));
+    try {
+      const res = await fetch(DATA_PATH, { cache: 'reload' });
+      if (res.ok) await (await caches.open(DATA_CACHE)).put(DATA_PATH, res);
+    } catch (e) { /* ออฟไลน์ระหว่างติดตั้ง */ }
+    // ครั้งแรกที่ติดตั้ง ให้ใช้งานทันที; ครั้งถัดไปรอผู้ใช้กด "อัปเดต"
+    if (!self.registration.active) self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keep = [SHELL_CACHE, DATA_CACHE, RUNTIME_CACHE];
+    for (const key of await caches.keys()) if (!keep.includes(key)) await caches.delete(key);
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', (event) => {
+  const msg = event.data || {};
+  if (msg.type === 'skip-waiting') self.skipWaiting();
+  if (msg.type === 'check') event.waitUntil(checkDeadlines());
+});
+
+/* ---------- กลยุทธ์แคช ---------- */
+async function networkFirst(request, cacheName, cacheKey) {
+  const cache = await caches.open(cacheName);
+  try {
+    const res = await fetch(request);
+    if (res.ok) await cache.put(cacheKey || request, res.clone());
+    return res;
+  } catch (err) {
+    const hit = await cache.match(cacheKey || request, { ignoreSearch: true });
+    if (hit) {
+      const headers = new Headers(hit.headers);
+      headers.set('x-robocal-cache', 'hit');
+      return new Response(await hit.blob(), { status: hit.status, statusText: hit.statusText, headers });
+    }
+    throw err;
+  }
+}
+
+async function staleWhileRevalidate(event, request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(request, { ignoreSearch: true });
+  const update = fetch(request).then((res) => {
+    if (res.ok || res.type === 'opaque') cache.put(request, res.clone());
+    return res;
+  }).catch(() => hit);
+  if (hit) { event.waitUntil(update.then(() => {}, () => {})); return hit; }
+  return update;
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  if (url.origin === self.location.origin) {
+    if (url.pathname.endsWith('.json') || url.pathname.endsWith('.ics')) {
+      const key = url.origin + url.pathname;
+      event.respondWith(networkFirst(req, DATA_CACHE, key));
+      return;
+    }
+    if (req.mode === 'navigate') {
+      event.respondWith(fetch(req).catch(async () => (await caches.match('./index.html')) || Response.error()));
+      return;
+    }
+    if (url.pathname.endsWith('/sw.js')) return;
+    event.respondWith(staleWhileRevalidate(event, req, SHELL_CACHE));
+    return;
+  }
+
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    event.respondWith(staleWhileRevalidate(event, req, RUNTIME_CACHE));
+  }
+  // api.github.com และอื่น ๆ: ไม่แคช
+});
+
+/* ---------- แจ้งเตือนในเบื้องหลัง ---------- */
+async function loadCompetitions() {
+  let data = null;
+  try {
+    const res = await networkFirst(new Request(DATA_PATH, { cache: 'no-cache' }), DATA_CACHE, new URL(DATA_PATH, self.location).href);
+    data = await res.json();
+  } catch (e) {
+    data = await self.RoboCore.kv.get('lastData');
+  }
+  return data ? self.RoboCore.normalize(data).competitions : [];
+}
+
+async function checkDeadlines() {
+  const list = await loadCompetitions();
+  const C = self.RoboCore;
+  await C.runNotificationCheck(list, (title, opts) => self.registration.showNotification(title, opts));
+  if (self.navigator && 'setAppBadge' in self.navigator) {
+    const n = C.computeAlerts(list, new Date(), { window: 7 })
+      .filter((a) => ['critical', 'serious', 'warning', 'live'].includes(a.level)).length;
+    try { await (n ? self.navigator.setAppBadge(n) : self.navigator.clearAppBadge()); } catch (e) { /* ignore */ }
+  }
+}
+
+// Android/Chrome: ตรวจเป็นระยะแม้ไม่ได้เปิดแอป (เมื่อติดตั้งแอปแล้ว)
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'robocal-deadlines') event.waitUntil(checkDeadlines());
+});
+
+// รองรับ Web Push ในอนาคต (หากเพิ่มเซิร์ฟเวอร์ส่ง push) — payload: { title, body, url }
+self.addEventListener('push', (event) => {
+  let p = {};
+  try { p = event.data ? event.data.json() : {}; } catch (e) { p = { body: event.data && event.data.text() }; }
+  event.waitUntil(p.title
+    ? self.registration.showNotification(p.title, {
+      body: p.body || '', icon: './icons/icon-192.png', badge: './icons/badge-96.png', data: { url: p.url || './#/alerts' },
+    })
+    : checkDeadlines());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || './#/alerts', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      if (client.url.startsWith(self.registration.scope) && 'focus' in client) {
+        await client.focus();
+        if ('navigate' in client) return client.navigate(target);
+        return undefined;
+      }
+    }
+    return self.clients.openWindow(target);
+  })());
+});

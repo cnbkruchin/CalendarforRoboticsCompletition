@@ -1,0 +1,276 @@
+{
+  "$schema": "./schema.json",
+  "version": 1,
+  "title": "ปฏิทินการแข่งขันหุ่นยนต์",
+  "updated": "2026-11-29",
+  "sample": true,
+  "competitions": [
+    {
+      "id": "southern-robot-games-2026",
+      "name": "Southern Robot Games 2026",
+      "organizer": "เครือข่ายสถานศึกษาภาคใต้ (ข้อมูลตัวอย่าง)",
+      "level": "regional",
+      "region": "ภาคใต้",
+      "status": "confirmed",
+      "venue": { "name": "มหาวิทยาลัยสงขลานครินทร์ วิทยาเขตหาดใหญ่", "province": "สงขลา" },
+      "registration": { "open": "2026-09-01", "close": "2026-10-31" },
+      "event": { "start": "2026-11-21", "end": "2026-11-22" },
+      "fee": "300–600 บาท/ทีม",
+      "categories": [
+        { "name": "หุ่นยนต์เดินตามเส้น", "type": "line", "level": "ประถม–มัธยมต้น", "teamSize": "1–3 คน", "fee": "300 บาท" },
+        { "name": "ซูโม่หุ่นยนต์ 3 กก.", "type": "sumo", "level": "มัธยม", "teamSize": "2–3 คน", "fee": "600 บาท" }
+      ],
+      "description": "การแข่งขันหุ่นยนต์ระดับภูมิภาคสำหรับนักเรียนในภาคใต้"
+    },
+    {
+      "id": "phitsanulok-rescue-2026",
+      "name": "Phitsanulok Rescue Robot Championship",
+      "organizer": "ชมรมหุ่นยนต์กู้ภัยภาคเหนือตอนล่าง (ข้อมูลตัวอย่าง)",
+      "level": "regional",
+      "region": "ภาคเหนือ",
+      "status": "confirmed",
+      "venue": { "name": "มหาวิทยาลัยนเรศวร", "province": "พิษณุโลก" },
+      "registration": { "open": "2026-10-01", "close": "2026-11-10" },
+      "event": { "start": "2026-11-28", "end": "2026-11-29" },
+      "fee": "800 บาท/ทีม",
+      "categories": [
+        { "name": "Rescue Line", "type": "rescue", "level": "มัธยม", "teamSize": "2–4 คน" },
+        { "name": "Rescue Maze", "type": "maze", "level": "มัธยม", "teamSize": "2–4 คน" }
+      ],
+      "description": "หุ่นยนต์กู้ภัยจำลองสถานการณ์ภัยพิบัติ ทั้งแบบเดินตามเส้นและแบบเขาวงกต"
+    },
+    {
+      "id": "lanna-robot-challenge-2026",
+      "name": "ศึกหุ่นยนต์ล้านนา 2026",
+      "nameEn": "Lanna Robot Challenge 2026",
+      "organizer": "สมาคมครูวิทยาศาสตร์ภาคเหนือ (ข้อมูลตัวอย่าง)",
+      "level": "regional",
+      "region": "ภาคเหนือ",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์ประชุมและแสดงสินค้านานาชาติ เชียงใหม่", "province": "เชียงใหม่" },
+      "registration": { "open": "2026-10-15", "close": "2026-11-27" },
+      "event": { "start": "2026-12-05", "end": "2026-12-06" },
+      "fee": "500 บาท/ทีม",
+      "website": "https://example.com/lanna-robot",
+      "contact": { "email": "lanna-robot@example.com" },
+      "categories": [
+        { "name": "หุ่นยนต์เดินตามเส้น (Line Tracing)", "type": "line", "level": "ประถม", "teamSize": "1–3 คน", "fee": "400 บาท" },
+        { "name": "ซูโม่หุ่นยนต์อัตโนมัติ 1 กก.", "type": "sumo", "level": "มัธยมต้น", "teamSize": "2–3 คน", "fee": "500 บาท" },
+        { "name": "LEGO RoboMission", "type": "lego", "level": "ประถม–มัธยม", "teamSize": "2–3 คน", "fee": "500 บาท" }
+      ],
+      "description": "เวทีประลองหุ่นยนต์ของเยาวชนภาคเหนือ ผู้ชนะแต่ละประเภทได้สิทธิ์เข้าแข่งระดับประเทศ"
+    },
+    {
+      "id": "micromouse-maze-open-2026",
+      "name": "Thailand Micromouse & Maze Open",
+      "organizer": "ชุมนุมวิศวกรรมหุ่นยนต์ (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "มหาวิทยาลัยเทคโนโลยีพระจอมเกล้าธนบุรี", "province": "กรุงเทพมหานคร" },
+      "registration": { "open": "2026-11-10", "close": "2026-12-06" },
+      "event": { "start": "2026-12-26" },
+      "fee": "ไม่มีค่าสมัคร",
+      "categories": [
+        { "name": "Classic Micromouse (16×16)", "type": "maze", "level": "มัธยม–อุดมศึกษา", "teamSize": "1–2 คน" },
+        { "name": "Half-size Micromouse", "type": "maze", "level": "อุดมศึกษา–ทั่วไป", "teamSize": "1–2 คน" },
+        { "name": "Line Following Speed", "type": "line", "level": "ทั่วไป", "teamSize": "1–2 คน" }
+      ],
+      "description": "หุ่นยนต์หนูไมโครเมาส์แข่งหาทางออกจากเขาวงกตด้วยเวลาที่เร็วที่สุด"
+    },
+    {
+      "id": "junior-lego-day-2026",
+      "name": "Junior LEGO Robotics Day",
+      "organizer": "ศูนย์การเรียนรู้ STEM นนทบุรี (ข้อมูลตัวอย่าง)",
+      "level": "local",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์ราชการเฉลิมพระเกียรติ แจ้งวัฒนะ", "province": "นนทบุรี" },
+      "registration": { "open": "2026-11-15", "close": "2026-11-30T17:00" },
+      "event": { "start": "2026-12-12" },
+      "fee": "350 บาท/ทีม",
+      "categories": [
+        { "name": "LEGO SPIKE Challenge", "type": "lego", "level": "ประถมต้น", "teamSize": "2 คน", "fee": "350 บาท" },
+        { "name": "LEGO Creative Build", "type": "lego", "level": "ประถมปลาย", "teamSize": "2–3 คน", "fee": "350 บาท" }
+      ],
+      "description": "กิจกรรมแข่งขันหุ่นยนต์ LEGO สำหรับนักเรียนประถม เน้นความคิดสร้างสรรค์"
+    },
+    {
+      "id": "siam-robo-league-2026",
+      "name": "Siam Robo League 2026",
+      "organizer": "สมาพันธ์หุ่นยนต์เยาวชน (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์การประชุมแห่งชาติสิริกิติ์", "address": "ถนนรัชดาภิเษก แขวงคลองเตย", "province": "กรุงเทพมหานคร" },
+      "registration": { "open": "2026-11-01", "close": "2026-12-02" },
+      "event": { "start": "2026-12-19", "end": "2026-12-20" },
+      "fee": "500–1,200 บาท/ทีม",
+      "website": "https://example.com/siam-robo-league",
+      "contact": { "email": "info@example.com", "line": "@siamrobo-sample" },
+      "categories": [
+        { "name": "Line Tracing Junior", "type": "line", "level": "ประถม", "teamSize": "1–3 คน", "fee": "500 บาท" },
+        { "name": "Robot Sumo 3 kg Autonomous", "type": "sumo", "level": "มัธยม", "teamSize": "2–3 คน", "fee": "800 บาท" },
+        { "name": "Robot Soccer 2 vs 2", "type": "soccer", "level": "มัธยม", "teamSize": "2–4 คน", "fee": "1,200 บาท" },
+        { "name": "AI Vision Challenge", "type": "ai", "level": "มัธยมปลาย", "teamSize": "2–3 คน", "fee": "1,000 บาท" }
+      ],
+      "description": "การแข่งขันหุ่นยนต์ระดับประเทศ รวม 4 ประเภทการแข่งขันในงานเดียว มีพื้นที่จัดแสดงนวัตกรรมและเวิร์กช็อป"
+    },
+    {
+      "id": "bangkok-youth-robotics-cup-2027",
+      "name": "Bangkok Youth Robotics Cup 2027",
+      "organizer": "เครือข่ายโรงเรียนนวัตกรรม (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "ไบเทค บางนา", "province": "กรุงเทพมหานคร" },
+      "registration": { "open": "2026-11-20", "close": "2026-12-30" },
+      "event": { "start": "2027-01-23", "end": "2027-01-24" },
+      "fee": "600 บาท/ทีม",
+      "categories": [
+        { "name": "RoboMission (WRO-style)", "type": "lego", "level": "ประถม–มัธยม", "teamSize": "2–3 คน" },
+        { "name": "Line Tracing Advanced", "type": "line", "level": "มัธยม", "teamSize": "1–3 คน" },
+        { "name": "Coding Robot Challenge", "type": "ai", "level": "ประถม", "teamSize": "2 คน" }
+      ],
+      "description": "รายการคัดเลือกตัวแทนเยาวชนกรุงเทพฯ สำหรับการแข่งขันระดับนานาชาติ"
+    },
+    {
+      "id": "central-sumo-battle-2027",
+      "name": "Central Sumo Robot Battle",
+      "organizer": "ชมรมซูโม่หุ่นยนต์ภาคกลาง (ข้อมูลตัวอย่าง)",
+      "level": "regional",
+      "region": "ภาคกลาง",
+      "status": "tentative",
+      "venue": { "name": "มหาวิทยาลัยศิลปากร วิทยาเขตพระราชวังสนามจันทร์", "province": "นครปฐม" },
+      "registration": { "open": "2026-11-25", "close": "2027-01-08" },
+      "event": { "start": "2027-01-30", "end": "2027-01-31" },
+      "fee": "400 บาท/ทีม",
+      "categories": [
+        { "name": "Mini Sumo 500 g", "type": "sumo", "level": "ประถม–มัธยมต้น", "teamSize": "1–2 คน" },
+        { "name": "Mega Sumo 3 kg", "type": "sumo", "level": "มัธยม–อุดมศึกษา", "teamSize": "2–3 คน" }
+      ],
+      "description": "กำหนดการอยู่ระหว่างรอยืนยันจากผู้จัด"
+    },
+    {
+      "id": "isan-smart-robot-fest-2027",
+      "name": "Isan Smart Robot Fest 2027",
+      "organizer": "อุทยานวิทยาศาสตร์ภาคอีสาน (ข้อมูลตัวอย่าง)",
+      "level": "regional",
+      "region": "ภาคตะวันออกเฉียงเหนือ",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์ประชุมนานาชาติ มหาวิทยาลัยขอนแก่น", "province": "ขอนแก่น" },
+      "registration": { "open": "2026-12-01", "close": "2027-01-15" },
+      "event": { "start": "2027-02-06", "end": "2027-02-07" },
+      "fee": "300 บาท/ทีม",
+      "categories": [
+        { "name": "ซูโม่หุ่นยนต์บังคับมือ", "type": "sumo", "level": "ประถม", "teamSize": "2 คน" },
+        { "name": "เขาวงกตอัตโนมัติ", "type": "maze", "level": "มัธยม", "teamSize": "2–3 คน" },
+        { "name": "หุ่นยนต์เดินตามเส้น", "type": "line", "level": "ประถม–มัธยม", "teamSize": "1–3 คน" }
+      ],
+      "description": "เทศกาลหุ่นยนต์อัจฉริยะสำหรับเยาวชนภาคตะวันออกเฉียงเหนือ"
+    },
+    {
+      "id": "andaman-rescue-2027",
+      "name": "Andaman Marine & Rescue Robot Challenge",
+      "organizer": "เครือข่ายวิทยาศาสตร์ทางทะเล (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "ภาคใต้",
+      "status": "confirmed",
+      "venue": { "name": "มหาวิทยาลัยสงขลานครินทร์ วิทยาเขตภูเก็ต", "province": "ภูเก็ต" },
+      "registration": { "open": "2027-01-05", "close": "2027-02-20" },
+      "event": { "start": "2027-03-13", "end": "2027-03-14" },
+      "fee": "700 บาท/ทีม",
+      "categories": [
+        { "name": "Rescue Line", "type": "rescue", "level": "มัธยม", "teamSize": "2–4 คน" },
+        { "name": "Underwater ROV", "type": "other", "level": "มัธยมปลาย–อุดมศึกษา", "teamSize": "3–5 คน" },
+        { "name": "Drone Search & Rescue", "type": "drone", "level": "อุดมศึกษา", "teamSize": "2–4 คน" }
+      ],
+      "description": "หุ่นยนต์ใต้น้ำและโดรนกู้ภัยทางทะเล"
+    },
+    {
+      "id": "eastern-drone-race-2027",
+      "name": "Eastern Seaboard Drone Race 2027",
+      "organizer": "สมาคมอากาศยานไร้คนขับภาคตะวันออก (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "ภาคตะวันออก",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์ประชุมพัทยา", "province": "ชลบุรี" },
+      "registration": { "open": "2027-01-10", "close": "2027-03-01" },
+      "event": { "start": "2027-03-27", "end": "2027-03-28" },
+      "fee": "1,000 บาท/ทีม",
+      "categories": [
+        { "name": "FPV Drone Racing", "type": "drone", "level": "ทั่วไป", "teamSize": "1 คน" },
+        { "name": "Autonomous Drone Mission", "type": "ai", "level": "อุดมศึกษา", "teamSize": "2–4 คน" }
+      ],
+      "description": "การแข่งขันโดรนความเร็วและภารกิจโดรนอัตโนมัติ"
+    },
+    {
+      "id": "national-robot-soccer-2027",
+      "name": "National Robot Soccer Championship 2027",
+      "organizer": "สมาคมฟุตบอลหุ่นยนต์ (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "ภาคตะวันออกเฉียงเหนือ",
+      "status": "confirmed",
+      "venue": { "name": "มหาวิทยาลัยเทคโนโลยีสุรนารี", "province": "นครราชสีมา" },
+      "registration": { "open": "2027-02-01", "close": "2027-03-31" },
+      "event": { "start": "2027-04-24", "end": "2027-04-25" },
+      "fee": "1,500 บาท/ทีม",
+      "categories": [
+        { "name": "Soccer Lightweight", "type": "soccer", "level": "มัธยม", "teamSize": "2–4 คน" },
+        { "name": "Soccer Open", "type": "soccer", "level": "มัธยม–อุดมศึกษา", "teamSize": "2–4 คน" }
+      ],
+      "description": "ชิงแชมป์ฟุตบอลหุ่นยนต์ระดับประเทศ"
+    },
+    {
+      "id": "ai-robotics-hackathon-2027",
+      "name": "AI Robotics Hackathon 2027",
+      "organizer": "ชุมชนนักพัฒนา AI (ข้อมูลตัวอย่าง)",
+      "level": "national",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "ศูนย์สร้างสรรค์งานออกแบบ (TCDC)", "province": "กรุงเทพมหานคร" },
+      "registration": { "open": "2027-03-01", "close": "2027-04-30" },
+      "event": { "start": "2027-05-22", "end": "2027-05-23" },
+      "fee": "ไม่มีค่าสมัคร",
+      "categories": [
+        { "name": "AI Vision Robot", "type": "ai", "level": "มัธยมปลาย–อุดมศึกษา", "teamSize": "3–5 คน" },
+        { "name": "Smart Farm Robot", "type": "other", "level": "ทั่วไป", "teamSize": "3–5 คน" }
+      ],
+      "description": "แฮกกาธอน 48 ชั่วโมง สร้างหุ่นยนต์ที่ใช้ปัญญาประดิษฐ์แก้ปัญหาจริง"
+    },
+    {
+      "id": "asia-pacific-invitational-2027",
+      "name": "Asia-Pacific Robotics Invitational 2027",
+      "organizer": "คณะกรรมการจัดการแข่งขันนานาชาติ (ข้อมูลตัวอย่าง)",
+      "level": "international",
+      "region": "กรุงเทพฯ และปริมณฑล",
+      "status": "confirmed",
+      "venue": { "name": "อิมแพ็ค เมืองทองธานี", "province": "นนทบุรี" },
+      "registration": { "open": "2027-03-15", "close": "2027-05-31" },
+      "event": { "start": "2027-07-10", "end": "2027-07-12" },
+      "fee": "USD 150 / team",
+      "categories": [
+        { "name": "RoboMission", "type": "lego", "level": "อายุ 8–19 ปี", "teamSize": "2–3 คน" },
+        { "name": "Robot Soccer", "type": "soccer", "level": "อายุ 10–19 ปี", "teamSize": "2 คน" },
+        { "name": "Rescue Line", "type": "rescue", "level": "อายุ 14–19 ปี", "teamSize": "2–4 คน" },
+        { "name": "Future Innovators", "type": "other", "level": "อายุ 8–19 ปี", "teamSize": "2–3 คน" }
+      ],
+      "description": "การแข่งขันเชิญระดับเอเชียแปซิฟิก จัดในประเทศไทย"
+    },
+    {
+      "id": "chaophraya-boat-robot-2027",
+      "name": "Chao Phraya Boat Robot Race",
+      "organizer": "ชมรมเรือหุ่นยนต์ (ข้อมูลตัวอย่าง)",
+      "level": "local",
+      "region": "ภาคกลาง",
+      "status": "cancelled",
+      "venue": { "name": "สวนสาธารณะริมแม่น้ำเจ้าพระยา", "province": "อยุธยา" },
+      "registration": { "open": "2026-11-01", "close": "2026-12-15" },
+      "event": { "start": "2027-01-16" },
+      "categories": [
+        { "name": "Autonomous Boat", "type": "other", "level": "ทั่วไป", "teamSize": "2–4 คน" }
+      ],
+      "description": "ยกเลิกการแข่งขันเนื่องจากระดับน้ำ (ตัวอย่างสถานะยกเลิก)"
+    }
+  ]
+}

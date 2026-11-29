@@ -1,0 +1,26 @@
+{
+  "name": "RoboCal — ปฏิทินแข่งขันหุ่นยนต์",
+  "short_name": "RoboCal",
+  "description": "ปฏิทินและแดชบอร์ดรวมรายการแข่งขันหุ่นยนต์ พร้อมแจ้งเตือนก่อนปิดรับสมัครและวันแข่งขัน",
+  "id": "./",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "lang": "th",
+  "dir": "ltr",
+  "background_color": "#f4f6fb",
+  "theme_color": "#1b64be",
+  "categories": ["education", "productivity", "sports"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "ปฏิทิน", "url": "./#/calendar", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "การแจ้งเตือน", "url": "./#/alerts", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "เปิดรับสมัคร", "url": "./#/list?status=open", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ข้อมูลปฏิทินการแข่งขันหุ่นยนต์",
+  "type": "object",
+  "required": ["competitions"],
+  "properties": {
+    "version": { "type": "integer" },
+    "title": { "type": "string" },
+    "updated": { "type": "string", "description": "วันที่ปรับปรุงข้อมูลล่าสุด (YYYY-MM-DD)" },
+    "sample": { "type": "boolean", "description": "true = ข้อมูลตัวอย่าง (แอปจะแสดงป้ายเตือน)" },
+    "competitions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/competition" }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}([T ]\\d{2}:\\d{2})?$",
+      "description": "ค.ศ. รูปแบบ YYYY-MM-DD หรือ YYYY-MM-DDTHH:mm (เวลาประเทศไทย)"
+    },
+    "competition": {
+      "type": "object",
+      "required": ["id", "name", "event"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "รหัสไม่ซ้ำ ใช้ใน URL" },
+        "name": { "type": "string", "description": "ชื่อรายการแข่งขัน" },
+        "nameEn": { "type": "string" },
+        "organizer": { "type": "string", "description": "ผู้จัด" },
+        "level": { "enum": ["local", "regional", "national", "international"] },
+        "region": { "type": "string", "description": "ภูมิภาค เช่น ภาคเหนือ" },
+        "status": { "enum": ["confirmed", "tentative", "cancelled"], "default": "confirmed" },
+        "venue": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "description": "ชื่อสถานที่จัดแข่งขัน" },
+            "address": { "type": "string" },
+            "province": { "type": "string" },
+            "mapUrl": { "type": "string", "format": "uri" }
+          }
+        },
+        "registration": {
+          "type": "object",
+          "properties": {
+            "open": { "$ref": "#/$defs/date", "description": "วันเปิดรับสมัคร" },
+            "close": { "$ref": "#/$defs/date", "description": "วันปิดรับสมัคร (นับถึง 23:59 หากไม่ระบุเวลา)" },
+            "url": { "type": "string", "format": "uri", "description": "ลิงก์สมัคร" }
+          }
+        },
+        "event": {
+          "type": "object",
+          "required": ["start"],
+          "properties": {
+            "start": { "$ref": "#/$defs/date", "description": "วันเริ่มแข่งขัน" },
+            "end": { "$ref": "#/$defs/date", "description": "วันสุดท้ายของการแข่งขัน" }
+          }
+        },
+        "fee": { "type": "string", "description": "ค่าสมัคร (ข้อความ)" },
+        "website": { "type": "string", "format": "uri" },
+        "contact": {
+          "type": "object",
+          "properties": {
+            "phone": { "type": "string" },
+            "email": { "type": "string" },
+            "line": { "type": "string" },
+            "facebook": { "type": "string" }
+          }
+        },
+        "categories": {
+          "type": "array",
+          "description": "ประเภทการแข่งขันที่จัดในรายการนี้",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "enum": ["line", "sumo", "soccer", "rescue", "ai", "lego", "drone", "maze", "other"] },
+              "level": { "type": "string", "description": "ระดับชั้น / รุ่นอายุ" },
+              "teamSize": { "type": "string" },
+              "fee": { "type": "string" },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" }
+      }
+    }
+  }
+}
