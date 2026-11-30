@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// กฎความปลอดภัยของฐานข้อมูล RoboCal
+// - ทุกคนอ่านข้อมูลการแข่งขันได้ (ไม่ต้องเข้าสู่ระบบ)
+// - เขียนได้เฉพาะผู้ดูแล = ผู้ใช้ที่มีเอกสาร admins/{uid} (เพิ่มผ่าน Firebase Console)
+// - อุปกรณ์ลงทะเบียนรับ push ได้เอง แต่ไม่มีใครอ่านรายการ token ของผู้อื่นได้
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // ข้อมูลการแข่งขัน (doc id = รหัสรายการ ใช้ใน URL)
+    match /competitions/{id} {
+      allow read: if true;
+      allow delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && id.matches('^[a-z0-9][a-z0-9-]*$')
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 300
+        && request.resource.data.event is map
+        && request.resource.data.event.start is string
+        && (!('categories' in request.resource.data) || request.resource.data.categories is list);
+    }
+
+    // ข้อมูลรวมของเว็บไซต์ (meta/site: title, sample, updated)
+    match /meta/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // รายชื่อผู้ดูแล — ผู้ใช้ตรวจสิทธิ์ของตัวเองได้ แก้ไขได้ทาง Console เท่านั้น
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // การลงทะเบียนรับแจ้งเตือนแบบ push (doc id = FCM token ของอุปกรณ์)
+    // ฟิลด์ notified / lastSentAt เขียนโดยเซิร์ฟเวอร์ (Admin SDK) เท่านั้น
+    match /subscriptions/{token} {
+      function clientKeys() {
+        return ['token', 'enabled', 'leadDays', 'scope', 'notifyOpen', 'overdue', 'followed', 'platform', 'updatedAt'];
+      }
+      function valid() {
+        let d = request.resource.data;
+        return d.token == token
+          && token.size() < 1000
+          && d.enabled is bool
+          && d.leadDays is list && d.leadDays.size() <= 10
+          && d.scope in ['all', 'followed']
+          && d.followed is list && d.followed.size() <= 500
+          && d.updatedAt == request.time;
+      }
+      allow get, list: if false;
+      allow create: if valid() && request.resource.data.keys().hasOnly(clientKeys());
+      allow update: if valid() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(clientKeys());
+      allow delete: if true;
+    }
+  }
+}

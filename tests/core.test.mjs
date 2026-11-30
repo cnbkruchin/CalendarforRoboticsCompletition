@@ -109,3 +109,44 @@ test('validate: ไฟล์ข้อมูลจริงผ่าน และ
   const bad = C.validate({ competitions: [{ id: 'Bad ID', name: '', event: {}, registration: { open: '2026-12-10', close: '2026-12-01' } }] });
   assert.ok(bad.errors.length >= 3);
 });
+
+test('planNotifications: ฟังก์ชันบริสุทธิ์ที่ใช้ร่วมกับเซิร์ฟเวอร์', () => {
+  const list = [comp({ id: 'a' }), comp({ id: 'b', registration: { close: '2026-11-30' } })];
+  const now = at('2026-11-29');
+  const all = C.planNotifications(list, { settings: { leadDays: [7, 3, 1, 0] }, now });
+  assert.equal(all.count, 2);
+  assert.match(all.items[0].title, /ปิดรับสมัครพรุ่งนี้/);
+  assert.equal(all.items[0].url, './#/event/b');
+  assert.ok(all.log['b|reg-close|d1']);
+  const again = C.planNotifications(list, { settings: { leadDays: [7, 3, 1, 0] }, log: all.log, now });
+  assert.equal(again.count, 0);
+  const fav = C.planNotifications(list, { settings: { scope: 'followed' }, followed: ['a'], now });
+  assert.deepEqual(fav.items.map((i) => i.key), ['a|reg-close|d3']);
+  const many = Array.from({ length: 6 }, (_, i) => comp({ id: `m${i}`, registration: { close: '2026-11-30' } }));
+  const capped = C.planNotifications(many, { now });
+  assert.equal(capped.items.length, 5); // 4 รายการ + สรุป
+  assert.match(capped.items[4].title, /อีก 2 รายการ/);
+});
+
+test('runNotificationCheck ไม่แจ้งในเครื่องเมื่อรับ push จากเซิร์ฟเวอร์', async () => {
+  await C.kv.set('settings', { enabled: true, push: true });
+  await C.kv.set('notified', {});
+  let shown = 0;
+  const n = await C.runNotificationCheck([comp({ id: 'p' })], async () => { shown++; }, at('2026-11-29'));
+  assert.equal(n, 0);
+  assert.equal(shown, 0);
+});
+
+test('fromFsFields แปลงข้อมูล Firestore REST เป็น object ปกติ', () => {
+  const fields = {
+    name: { stringValue: 'Cup' },
+    sample: { booleanValue: true },
+    n: { integerValue: '3' },
+    event: { mapValue: { fields: { start: { stringValue: '2026-12-19' } } } },
+    categories: { arrayValue: { values: [{ mapValue: { fields: { name: { stringValue: 'Sumo' }, type: { stringValue: 'sumo' } } } }] } },
+    empty: { arrayValue: {} },
+    updatedAt: { timestampValue: '2026-11-30T01:00:00Z' },
+  };
+  const o = C.stripInternal(C.fromFsFields(fields));
+  assert.deepEqual(o, { name: 'Cup', sample: true, n: 3, event: { start: '2026-12-19' }, categories: [{ name: 'Sumo', type: 'sumo' }], empty: [] });
+});

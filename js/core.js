@@ -60,6 +60,7 @@
     leadDays: [7, 3, 1, 0],// แจ้งเตือนล่วงหน้ากี่วัน
     notifyOpen: true,      // แจ้งเมื่อเปิดรับสมัคร
     overdue: true,         // แจ้งเมื่อเลยกำหนดรับสมัคร
+    push: false,           // true = อุปกรณ์นี้รับ push จากเซิร์ฟเวอร์ (Firebase Cloud Messaging)
   };
 
   /* ---------- วันที่ ---------- */
@@ -289,16 +290,18 @@
   })();
 
   /**
-   * ตรวจและแสดงการแจ้งเตือนบนอุปกรณ์ (เรียกจากหน้าเว็บหรือ Service Worker)
-   * show(title, options) => Promise
+   * วางแผนการแจ้งเตือน (ฟังก์ชันบริสุทธิ์ — ใช้ร่วมกันทั้งในเครื่องผู้ใช้และเซิร์ฟเวอร์ส่ง push)
+   * คืนค่า { items: [{ key, title, url, options }], log: ประวัติที่อัปเดตแล้ว, count }
    */
-  async function runNotificationCheck(competitions, show, now) {
-    now = now || new Date();
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await kv.get('settings'));
-    if (!settings.enabled) return 0;
-    const followed = new Set((await kv.get('followed')) || []);
-    const log = (await kv.get('notified')) || {};
-    const alerts = computeAlerts(competitions, now, { window: Math.max(14, ...settings.leadDays) });
+  function planNotifications(competitions, opts) {
+    opts = opts || {};
+    const now = opts.now || new Date();
+    const settings = Object.assign({}, DEFAULT_SETTINGS, opts.settings);
+    const followed = new Set(opts.followed || []);
+    const log = Object.assign({}, opts.log);
+    const max = opts.max || 4;
+    const leads = Array.isArray(settings.leadDays) && settings.leadDays.length ? settings.leadDays : DEFAULT_SETTINGS.leadDays;
+    const alerts = computeAlerts(competitions, now, { window: Math.max(14, ...leads) });
     const due = [];
     for (const a of alerts) {
       if (settings.scope === 'followed' && !followed.has(a.comp.id)) continue;
@@ -308,35 +311,116 @@
       if (log[key]) continue;
       due.push({ a, key });
     }
-    const MAX = 4;
-    for (const { a, key } of due.slice(0, MAX)) {
+    const items = due.slice(0, max).map(({ a, key }) => {
       const v = a.comp.venue || {};
-      await show(`${a.title} · ${a.comp.name}`, {
-        body: `${MILESTONE_LABEL[a.kind] || 'กำหนดการ'}: ${fmtDate(a.date, { weekday: true })}` +
-          ((a.kind === 'reg-close' || a.kind === 'reg-closed') && hasTime(a.comp.registration && a.comp.registration.close) ? ` เวลา ${fmtTime(a.date)}` : '') +
-          (v.name ? `\n📍 ${v.name}${v.province ? ', ' + v.province : ''}` : ''),
-        tag: key,
-        data: { url: `./#/event/${encodeURIComponent(a.comp.id)}` },
-        icon: './icons/icon-192.png',
-        badge: './icons/badge-96.png',
-        requireInteraction: a.level === 'critical',
-      });
-    }
-    if (due.length > MAX) {
-      await show(`มีการแจ้งเตือนอีก ${due.length - MAX} รายการ`, {
-        body: 'แตะเพื่อดูรายการแจ้งเตือนทั้งหมด',
-        tag: 'robocal-summary',
-        data: { url: './#/alerts' },
-        icon: './icons/icon-192.png',
-        badge: './icons/badge-96.png',
+      const url = `./#/event/${encodeURIComponent(a.comp.id)}`;
+      return {
+        key,
+        url,
+        title: `${a.title} · ${a.comp.name}`,
+        options: {
+          body: `${MILESTONE_LABEL[a.kind] || 'กำหนดการ'}: ${fmtDate(a.date, { weekday: true })}` +
+            ((a.kind === 'reg-close' || a.kind === 'reg-closed') && hasTime(a.comp.registration && a.comp.registration.close) ? ` เวลา ${fmtTime(a.date)}` : '') +
+            (v.name ? `\n📍 ${v.name}${v.province ? ', ' + v.province : ''}` : ''),
+          tag: key,
+          data: { url },
+          icon: './icons/icon-192.png',
+          badge: './icons/badge-96.png',
+          requireInteraction: a.level === 'critical',
+        },
+      };
+    });
+    if (due.length > max) {
+      items.push({
+        key: 'robocal-summary',
+        url: './#/alerts',
+        title: `มีการแจ้งเตือนอีก ${due.length - max} รายการ`,
+        options: {
+          body: 'แตะเพื่อดูรายการแจ้งเตือนทั้งหมด',
+          tag: 'robocal-summary',
+          data: { url: './#/alerts' },
+          icon: './icons/icon-192.png',
+          badge: './icons/badge-96.png',
+        },
       });
     }
     for (const { key } of due) log[key] = now.getTime();
     // ล้างประวัติที่เก่ากว่า 120 วัน
     const cutoff = now.getTime() - 120 * DAY;
     for (const k of Object.keys(log)) if (log[k] < cutoff) delete log[k];
-    await kv.set('notified', log);
-    return due.length;
+    return { items, log, count: due.length };
+  }
+
+  /**
+   * ตรวจและแสดงการแจ้งเตือนบนอุปกรณ์ (เรียกจากหน้าเว็บหรือ Service Worker)
+   * หากอุปกรณ์นี้รับ push จากเซิร์ฟเวอร์อยู่แล้ว (settings.push) จะไม่แจ้งซ้ำในเครื่อง
+   * show(title, options) => Promise
+   */
+  async function runNotificationCheck(competitions, show, now) {
+    now = now || new Date();
+    const settings = Object.assign({}, DEFAULT_SETTINGS, await kv.get('settings'));
+    if (!settings.enabled || settings.push) return 0;
+    const plan = planNotifications(competitions, {
+      settings, now,
+      followed: (await kv.get('followed')) || [],
+      log: (await kv.get('notified')) || {},
+    });
+    for (const it of plan.items) await show(it.title, it.options);
+    await kv.set('notified', plan.log);
+    return plan.count;
+  }
+
+  /* ---------- อ่าน Firestore ผ่าน REST API (ใช้ใน Service Worker และสคริปต์ Node — ไม่ต้องโหลด SDK) ---------- */
+
+  function fromFsValue(v) {
+    if (!v || typeof v !== 'object') return null;
+    if ('stringValue' in v) return v.stringValue;
+    if ('integerValue' in v) return Number(v.integerValue);
+    if ('doubleValue' in v) return v.doubleValue;
+    if ('booleanValue' in v) return v.booleanValue;
+    if ('timestampValue' in v) return v.timestampValue;
+    if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFsValue);
+    if ('mapValue' in v) return fromFsFields(v.mapValue.fields || {});
+    if ('referenceValue' in v) return v.referenceValue;
+    return null;
+  }
+  function fromFsFields(fields) {
+    const o = {};
+    for (const k of Object.keys(fields || {})) o[k] = fromFsValue(fields[k]);
+    return o;
+  }
+  // ตัดฟิลด์ที่ระบบใช้ภายใน (เวลาแก้ไข ผู้แก้ไข) ออกจากข้อมูลที่แสดงผล
+  function stripInternal(o) {
+    const out = Object.assign({}, o);
+    delete out.updatedAt; delete out.updatedBy;
+    return out;
+  }
+
+  /**
+   * ดึงข้อมูลทั้งหมดจาก Firestore (collection "competitions" + เอกสาร "meta/site")
+   * cfg: { projectId, apiKey, emulator }
+   */
+  async function fetchFirestore(cfg, fetchImpl) {
+    const f = fetchImpl || fetch;
+    const host = cfg.emulator ? `http://${typeof cfg.emulator === 'object' && cfg.emulator.firestore ? cfg.emulator.firestore : '127.0.0.1:8085'}` : 'https://firestore.googleapis.com';
+    const root = `${host}/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents`;
+    const key = cfg.apiKey && !cfg.emulator ? `key=${encodeURIComponent(cfg.apiKey)}` : '';
+    const competitions = [];
+    let pageToken = '';
+    do {
+      const qs = [key, 'pageSize=300', pageToken && `pageToken=${encodeURIComponent(pageToken)}`].filter(Boolean).join('&');
+      const res = await f(`${root}/competitions?${qs}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Firestore HTTP ${res.status}`);
+      const json = await res.json();
+      for (const d of json.documents || []) {
+        competitions.push(Object.assign(stripInternal(fromFsFields(d.fields)), { id: d.name.split('/').pop() }));
+      }
+      pageToken = json.nextPageToken || '';
+    } while (pageToken);
+    let meta = {};
+    const mres = await f(`${root}/meta/site${key ? `?${key}` : ''}`, { cache: 'no-store' });
+    if (mres.ok) meta = stripInternal(fromFsFields((await mres.json()).fields));
+    return Object.assign({}, meta, { competitions });
   }
 
   /* ---------- ไฟล์ปฏิทิน iCalendar (.ics) ---------- */
@@ -519,7 +603,8 @@
     parseDate, hasTime, startOfDay, addDays, daysBetween, dateKey, monthKey,
     fmtDate, fmtTime, fmtMonth, fmtValue, fmtRange, relDays, beYear,
     timeline, getStatus, registrationProgress, nextMilestone,
-    computeAlerts, notifyStep, runNotificationCheck, kv,
+    computeAlerts, notifyStep, planNotifications, runNotificationCheck, kv,
+    fromFsFields, stripInternal, fetchFirestore,
     buildICS, googleCalendarUrl, mapUrl, validate, normalize,
   };
 })(typeof self !== 'undefined' ? self : globalThis);

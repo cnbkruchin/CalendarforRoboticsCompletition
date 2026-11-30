@@ -1,6 +1,8 @@
 # วิธีติดตั้ง (ไม่บังคับ): คัดลอกไฟล์นี้ไปไว้ที่ .github/workflows/pages.yml ผ่านหน้าเว็บ GitHub
 # (Add file → Create new file) แล้วตั้ง Settings → Pages → Source เป็น "GitHub Actions"
 # จะได้: ตรวจข้อมูล + รันเทสต์ทุกครั้งที่ push และเผยแพร่เว็บพร้อมสร้าง calendar.ics อัตโนมัติ
+# ถ้าใช้ Firebase: ตั้ง Settings → Secrets and variables → Actions → Variables:
+#   FIREBASE_PROJECT_ID (และ FIREBASE_API_KEY) → calendar.ics จะสร้างจาก Firestore และอัปเดตทุกวัน
 
 name: ตรวจข้อมูลและเผยแพร่ (GitHub Pages)
 
@@ -8,6 +10,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 23 * * *'   # ทุกวัน 06:00 น. เวลาไทย — อัปเดต calendar.ics จากข้อมูลล่าสุด
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
     name: สร้างเว็บไซต์
     needs: check
     # เผยแพร่เฉพาะเมื่อ push เข้า default branch ของ repository
-    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    if: github.event_name != 'pull_request' && (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +50,8 @@ jobs:
       - name: รวมไฟล์เว็บไซต์ + สร้าง calendar.ics
         env:
           TZ: Asia/Bangkok
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
         run: |
           mkdir -p _site
           cp -r index.html manifest.webmanifest sw.js .nojekyll css js data icons _site/

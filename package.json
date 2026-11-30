@@ -1,14 +1,18 @@
 {
   "name": "robocal",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "ปฏิทินและแดชบอร์ดการแข่งขันหุ่นยนต์ (PWA) — ข้อมูลเก็บใน GitHub",
+  "description": "ปฏิทินและแดชบอร์ดการแข่งขันหุ่นยนต์ (PWA) — ฐานข้อมูล Firebase Firestore",
   "scripts": {
     "start": "python3 -m http.server 8080",
     "validate": "node scripts/validate.mjs",
     "build:ics": "node scripts/build-ics.mjs",
     "build:icons": "node scripts/build-icons.mjs",
-    "test": "TZ=Asia/Bangkok node --test tests/*.test.mjs"
+    "test": "TZ=Asia/Bangkok node --test tests/*.test.mjs",
+    "emulators": "firebase emulators:start --only firestore,auth --project demo-robocal",
+    "deploy:rules": "firebase deploy --only firestore:rules",
+    "deploy:functions": "firebase deploy --only functions",
+    "deploy:hosting": "firebase deploy --only hosting"
   },
   "license": "MIT"
 }

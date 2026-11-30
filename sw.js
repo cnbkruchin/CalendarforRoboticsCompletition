@@ -1,7 +1,7 @@
 /* RoboCal Service Worker — ทำงานออฟไลน์ + ตรวจกำหนดการและแจ้งเตือนในเบื้องหลัง */
 importScripts('./js/core.js');
 
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 const SHELL_CACHE = `robocal-shell-${VERSION}`;
 const DATA_CACHE = 'robocal-data';
 const RUNTIME_CACHE = 'robocal-runtime';
@@ -19,7 +19,8 @@ const SHELL = [
   './js/icons.js',
   './js/charts.js',
   './js/notify.js',
-  './js/github.js',
+  './js/firebase.js',
+  './js/firebase-config.js',
   './js/views/dashboard.js',
   './js/views/calendar.js',
   './js/views/list.js',
@@ -111,22 +112,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+  // ฟอนต์ และ Firebase SDK (เวอร์ชันคงที่ใน URL) — แคชไว้ใช้ออฟไลน์
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com'
+    || (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/'))) {
     event.respondWith(staleWhileRevalidate(event, req, RUNTIME_CACHE));
   }
-  // api.github.com และอื่น ๆ: ไม่แคช
+  // Firestore / Auth / FCM และอื่น ๆ: ไม่แคช (SDK จัดการแคชข้อมูลเอง)
 });
 
 /* ---------- แจ้งเตือนในเบื้องหลัง ---------- */
 async function loadCompetitions() {
+  const C = self.RoboCore;
   let data = null;
+  const fbConfig = await C.kv.get('fbConfig');
   try {
-    const res = await networkFirst(new Request(DATA_PATH, { cache: 'no-cache' }), DATA_CACHE, new URL(DATA_PATH, self.location).href);
-    data = await res.json();
+    if (fbConfig && fbConfig.projectId) {
+      // โหมด Firebase: อ่าน Firestore ผ่าน REST (ไม่ต้องโหลด SDK ใน Service Worker)
+      data = await C.fetchFirestore(fbConfig);
+      C.kv.set('lastData', { ...data, _source: 'firebase' });
+    } else {
+      const res = await networkFirst(new Request(DATA_PATH, { cache: 'no-cache' }), DATA_CACHE, new URL(DATA_PATH, self.location).href);
+      data = await res.json();
+    }
   } catch (e) {
-    data = await self.RoboCore.kv.get('lastData');
+    data = await C.kv.get('lastData');
   }
-  return data ? self.RoboCore.normalize(data).competitions : [];
+  return data ? C.normalize(data).competitions : [];
 }
 
 async function checkDeadlines() {
@@ -145,13 +156,20 @@ self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'robocal-deadlines') event.waitUntil(checkDeadlines());
 });
 
-// รองรับ Web Push ในอนาคต (หากเพิ่มเซิร์ฟเวอร์ส่ง push) — payload: { title, body, url }
+// แจ้งเตือนแบบ Push จาก Firebase Cloud Messaging (ส่งโดย functions/reminders.js)
+// payload ของ FCM: { data: { title, body, url, tag }, notification?: {...}, from, fcmMessageId }
 self.addEventListener('push', (event) => {
   let p = {};
-  try { p = event.data ? event.data.json() : {}; } catch (e) { p = { body: event.data && event.data.text() }; }
-  event.waitUntil(p.title
-    ? self.registration.showNotification(p.title, {
-      body: p.body || '', icon: './icons/icon-192.png', badge: './icons/badge-96.png', data: { url: p.url || './#/alerts' },
+  try { p = event.data ? event.data.json() : {}; } catch (e) { p = { data: { body: event.data && event.data.text() } }; }
+  const d = Object.assign({}, p.notification, p.data);
+  const title = d.title || p.title;
+  event.waitUntil(title
+    ? self.registration.showNotification(title, {
+      body: d.body || '',
+      tag: d.tag || undefined,
+      icon: './icons/icon-192.png',
+      badge: './icons/badge-96.png',
+      data: { url: d.url || './#/alerts' },
     })
     : checkDeadlines());
 });

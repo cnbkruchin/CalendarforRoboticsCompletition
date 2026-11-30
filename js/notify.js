@@ -1,5 +1,6 @@
 // การแจ้งเตือนบนอุปกรณ์ (Notification API + Service Worker + Periodic Background Sync + App Badge)
 import { state, saveSettings } from './state.js';
+import * as fb from './firebase.js';
 
 const C = self.RoboCore;
 const PERIODIC_TAG = 'robocal-deadlines';
@@ -57,6 +58,28 @@ export async function unregisterPeriodicSync() {
   try { if (reg && 'periodicSync' in reg) await reg.periodicSync.unregister(PERIODIC_TAG); } catch (e) { /* ignore */ }
 }
 
+// การตั้งค่าที่ส่งให้เซิร์ฟเวอร์ใช้ตัดสินว่าจะส่ง push อะไร
+export function pushPrefs() {
+  const s = state.settings;
+  return { leadDays: s.leadDays, scope: s.scope, notifyOpen: s.notifyOpen, overdue: s.overdue, followed: [...state.followed] };
+}
+
+// ลงทะเบียน push กับ Firebase Cloud Messaging (ถ้าตั้งค่าไว้) — ล้มเหลวก็ยังใช้การแจ้งเตือนในเครื่องได้
+export async function enablePush() {
+  if (!fb.pushAvailable || permission() !== 'granted') return false;
+  try {
+    const reg = await swReady(8000);
+    if (!reg) throw new Error('Service Worker ยังไม่พร้อม');
+    await fb.subscribePush(reg, pushPrefs());
+    await saveSettings({ push: true });
+    return true;
+  } catch (e) {
+    console.warn('push subscribe failed', e);
+    await saveSettings({ push: false });
+    return false;
+  }
+}
+
 // ขออนุญาตและเปิดการแจ้งเตือน (ต้องเรียกจากการกดปุ่มของผู้ใช้)
 export async function enable() {
   if (!('Notification' in window)) return 'unsupported';
@@ -64,6 +87,7 @@ export async function enable() {
   if (p === 'default') p = await Notification.requestPermission();
   if (p === 'granted') {
     await saveSettings({ enabled: true });
+    await enablePush();
     await registerPeriodicSync();
     await check();
   }
@@ -71,8 +95,24 @@ export async function enable() {
 }
 
 export async function disable() {
-  await saveSettings({ enabled: false });
+  if (state.settings.push) await fb.unsubscribePush().catch(() => {});
+  await saveSettings({ enabled: false, push: false });
   await unregisterPeriodicSync();
+}
+
+// ส่งการตั้งค่าล่าสุดไปยังเซิร์ฟเวอร์ (หน่วงเวลาเล็กน้อยเพื่อรวมการเปลี่ยนแปลงหลายครั้ง)
+let syncTimer = 0;
+export function syncPush() {
+  if (!state.settings.push) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { fb.updatePush(pushPrefs()).catch((e) => console.warn('push sync failed', e)); }, 800);
+}
+
+// เมื่อเปิดแอป: ต่ออายุ token ของ push (token อาจเปลี่ยนได้)
+export async function refreshPush() {
+  if (!state.settings.enabled || permission() !== 'granted') return;
+  if (fb.pushAvailable) await enablePush();
+  else if (state.settings.push) await saveSettings({ push: false }); // ปิดระบบ push ฝั่งเซิร์ฟเวอร์แล้ว → กลับไปแจ้งเตือนในเครื่อง
 }
 
 export async function check() {

@@ -1,6 +1,7 @@
 // ส่วนประกอบ UI ที่ใช้ซ้ำ
 import { icon } from './icons.js';
 import { isFollowed } from './state.js';
+import { calendarFeedUrl as fbFeedUrl } from './firebase.js';
 
 const C = self.RoboCore;
 
@@ -164,8 +165,9 @@ export function siteUrl() {
   return location.href.split('#')[0].replace(/index\.html$/, '');
 }
 
-// URL ปฏิทินสำหรับสมัครรับ (subscribe) — ไฟล์ calendar.ics ถูกสร้างโดย GitHub Actions
-export function feedUrl() { return new URL('calendar.ics', siteUrl()).href; }
+// URL ปฏิทินสำหรับสมัครรับ (subscribe): ตั้งใน js/firebase-config.js (calendarFeedUrl)
+// หรือไฟล์ calendar.ics ที่ GitHub Actions สร้างไว้ข้างเว็บไซต์
+export function feedUrl() { return fbFeedUrl || new URL('calendar.ics', siteUrl()).href; }
 
 /* ---------- Tooltip สำหรับกราฟ ---------- */
 export function bindTooltips(root = document) {

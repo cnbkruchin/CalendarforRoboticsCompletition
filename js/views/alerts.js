@@ -26,7 +26,7 @@ export function deviceCard() {
   } else if (on) {
     tone = 'good';
     title = 'เปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว';
-    text = `แจ้งล่วงหน้า ${state.settings.leadDays.slice().sort((a, b) => b - a).map((d) => (d === 0 ? 'วันนั้น' : `${d} วัน`)).join(', ')} · ${state.settings.scope === 'followed' ? 'เฉพาะรายการที่ติดตาม' : 'ทุกรายการ'}`;
+    text = `${state.settings.push ? 'Push จากเซิร์ฟเวอร์ (ทำงานแม้ไม่ได้เปิดแอป) · ' : ''}แจ้งล่วงหน้า ${state.settings.leadDays.slice().sort((a, b) => b - a).map((d) => (d === 0 ? 'วันนั้น' : `${d} วัน`)).join(', ')} · ${state.settings.scope === 'followed' ? 'เฉพาะรายการที่ติดตาม' : 'ทุกรายการ'}`;
     action = `<button class="btn btn-sm" type="button" data-action="notify-test">${icon('bell')}ทดสอบ</button>
       <a class="btn btn-sm btn-ghost" href="#/settings">ตั้งค่า</a>`;
   } else {

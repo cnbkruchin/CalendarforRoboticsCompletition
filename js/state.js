@@ -1,7 +1,11 @@
 // สถานะกลางของแอป: ข้อมูลรายการแข่งขัน, รายการที่ติดตาม, การตั้งค่า
+import * as fb from './firebase.js';
+
 const C = self.RoboCore;
 
 export const DATA_URL = 'data/competitions.json';
+// แหล่งข้อมูล: 'firebase' (Firestore) เมื่อตั้งค่า js/firebase-config.js แล้ว, มิฉะนั้น 'json' (ไฟล์ตัวอย่าง)
+export const SOURCE = fb.configured ? 'firebase' : 'json';
 
 export const state = {
   data: null,
@@ -35,24 +39,73 @@ export function setData(data, { fromCache = false } = {}) {
 }
 
 export async function loadData({ force = false } = {}) {
+  return SOURCE === 'firebase' ? loadFirebase(force) : loadJson(force);
+}
+
+// ข้อมูลล่าสุดที่เก็บไว้ในเครื่อง (แยกตามแหล่งข้อมูล) — ใช้แสดงผลทันทีและตอนออฟไลน์
+async function cachedData() {
+  const cached = await C.kv.get('lastData');
+  return cached && (cached._source || 'json') === SOURCE ? cached : null;
+}
+function remember(data) { C.kv.set('lastData', { ...data, _source: SOURCE }); }
+
+function fail(err) {
+  state.error = err;
+  state.loaded = true;
+  emit('error');
+}
+
+async function loadJson(force) {
   try {
     const res = await fetch(DATA_URL + (force ? `?t=${Date.now()}` : ''), { cache: force ? 'reload' : 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     setData(data, { fromCache: res.headers.get('x-robocal-cache') === 'hit' });
-    C.kv.set('lastData', data);
+    remember(data);
     return true;
   } catch (err) {
-    const cached = await C.kv.get('lastData');
-    if (cached) {
-      setData(cached, { fromCache: true });
-    } else {
-      state.error = err;
-      state.loaded = true;
-      emit('error');
-    }
+    const cached = await cachedData();
+    if (cached) setData(cached, { fromCache: true });
+    else fail(err);
     return false;
   }
+}
+
+let unwatch = null;
+async function loadFirebase(force) {
+  if (!state.loaded) {
+    const cached = await cachedData();
+    if (cached) setData(cached, { fromCache: true });
+  }
+  if (force && unwatch) {
+    const data = await fb.fetchFromServer();
+    if (data) { setData(data); remember(data); }
+    return !!data;
+  }
+  if (unwatch) return !state.fromCache;
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    // ออฟไลน์ครั้งแรกและยังไม่มีข้อมูลในเครื่อง — ไม่รอนานเกินไป
+    setTimeout(() => {
+      if (!state.loaded) fail(new Error('เชื่อมต่อฐานข้อมูลไม่ได้'));
+      finish();
+    }, 10000);
+    fb.watchData((data, meta) => {
+      setData(data, { fromCache: meta.fromCache });
+      if (!meta.fromCache) remember(data);
+      finish();
+    }, (err) => {
+      console.warn('Firestore', err);
+      if (!state.list.length) fail(err);
+      finish();
+    }).then((u) => { unwatch = u; }).catch((err) => {
+      console.warn('Firebase init', err);
+      if (!state.list.length) fail(err);
+      finish();
+    });
+  });
+  return !state.fromCache;
 }
 
 export const byId = (id) => state.list.find((c) => c.id === id);

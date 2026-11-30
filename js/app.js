@@ -1,5 +1,5 @@
 // จุดเริ่มต้นของแอป: router, เมนู, การกระทำส่วนกลาง, Service Worker
-import { state, subscribe, loadData, initPrefs, byId, toggleFollow, getTheme, setTheme } from './state.js';
+import { state, subscribe, loadData, initPrefs, byId, toggleFollow, getTheme, setTheme, SOURCE } from './state.js';
 import { icon } from './icons.js';
 import { esc, toast, download, siteUrl, bindTooltips, followLabel } from './ui.js';
 import * as notify from './notify.js';
@@ -165,7 +165,7 @@ document.addEventListener('click', async (e) => {
       btn.classList.add('spin');
       const ok = await loadData({ force: true });
       btn.classList.remove('spin');
-      toast(ok ? 'อัปเดตข้อมูลล่าสุดแล้ว' : 'ออฟไลน์ — กำลังแสดงข้อมูลที่บันทึกไว้', { tone: ok ? 'success' : 'info' });
+      toast(ok ? 'อัปเดตข้อมูลล่าสุดแล้ว' : 'ออฟไลน์ — กำลังแสดงข้อมูลที่บันทึกไว้ในเครื่อง', { tone: ok ? 'success' : 'info' });
       break;
     }
     case 'notify-enable': {
@@ -244,8 +244,13 @@ async function start() {
   window.addEventListener('hashchange', route);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTheme(getTheme()));
   subscribe((reason) => {
-    if (reason === 'data' || reason === 'error') { route(); notify.check(); }
-    if (reason === 'follow' || reason === 'settings') renderNav();
+    if (reason === 'data' || reason === 'error') {
+      // ข้อมูลอัปเดตแบบเรียลไทม์ — ไม่วาดหน้าใหม่ขณะผู้ใช้กำลังพิมพ์ในฟอร์ม
+      const typing = document.activeElement && view.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (!typing) route(); else renderNav();
+      notify.check();
+    }
+    if (reason === 'follow' || reason === 'settings') { renderNav(); notify.syncPush(); }
   });
   registerSW();
   await initPrefs();
@@ -255,12 +260,16 @@ async function start() {
   let lastCheck = Date.now();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (Date.now() - lastCheck > 10 * 60 * 1000) loadData();
+    // Firestore อัปเดตแบบเรียลไทม์อยู่แล้ว; โหมดไฟล์ JSON ให้โหลดใหม่เมื่อห่างจากครั้งก่อนเกิน 10 นาที
+    if (SOURCE === 'json' && Date.now() - lastCheck > 10 * 60 * 1000) loadData();
     else { route(); notify.check(); }
     lastCheck = Date.now();
   });
   setInterval(() => { notify.check(); renderNav(); }, 30 * 60 * 1000);
-  if (notify.permission() === 'granted' && state.settings.enabled) notify.registerPeriodicSync();
+  if (notify.permission() === 'granted' && state.settings.enabled) {
+    notify.registerPeriodicSync();
+    notify.refreshPush();
+  }
 }
 
 start();

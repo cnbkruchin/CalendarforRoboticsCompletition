@@ -353,7 +353,8 @@ button { cursor: pointer; }
   font-size: 0.88rem;
 }
 .banner > .icon { color: var(--tone, var(--info)); margin-top: 2px; width: 20px; height: 20px; }
-.banner .banner-body { flex: 1; min-width: 0; }
+.banner { flex-wrap: wrap; }
+.banner .banner-body { flex: 1 1 220px; min-width: 0; }
 .banner strong { display: block; }
 .banner .btn { margin-left: auto; }
 

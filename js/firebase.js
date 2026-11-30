@@ -1,0 +1,296 @@
+// ชั้นข้อมูล Firebase: Firestore (ข้อมูลการแข่งขันแบบเรียลไทม์ + ออฟไลน์), Auth (ผู้ดูแล), Cloud Messaging (push)
+// SDK โหลดจาก CDN ของ Firebase เฉพาะเมื่อตั้งค่าไว้แล้วเท่านั้น
+import config from './firebase-config.js';
+
+const C = self.RoboCore;
+const SDK_VERSION = '13.3.0';
+const CDN = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
+
+export const configured = !!(config && config.apiKey && config.projectId);
+export const pushAvailable = configured && !!config.vapidKey && !!config.serverReminders;
+export const projectId = configured ? config.projectId : '';
+export const calendarFeedUrl = configured ? (config.calendarFeedUrl || '') : '';
+
+const emu = config.emulator
+  ? { firestore: '127.0.0.1:8085', auth: 'http://127.0.0.1:9099', ...(typeof config.emulator === 'object' ? config.emulator : {}) }
+  : null;
+
+let initPromise = null;
+let app, db, fs;
+
+// เก็บค่าที่ Service Worker ต้องใช้อ่านข้อมูลผ่าน REST ในเบื้องหลัง
+if (configured) C.kv.set('fbConfig', { projectId: config.projectId, apiKey: config.apiKey, emulator: emu || false });
+else C.kv.set('fbConfig', null);
+
+function appOptions() {
+  const { vapidKey, serverReminders, calendarFeedUrl: _c, emulator, ...opts } = config;
+  return opts;
+}
+
+async function init() {
+  if (!configured) throw new Error('ยังไม่ได้ตั้งค่า Firebase (js/firebase-config.js)');
+  if (!initPromise) {
+    initPromise = (async () => {
+      const [appMod, fsMod] = await Promise.all([
+        import(`${CDN}/firebase-app.js`),
+        import(`${CDN}/firebase-firestore.js`),
+      ]);
+      app = appMod.initializeApp(appOptions());
+      try {
+        // แคชข้อมูลลงเครื่อง ใช้งานออฟไลน์ได้ และแชร์ระหว่างหลายแท็บ
+        db = fsMod.initializeFirestore(app, {
+          localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }),
+        });
+      } catch (e) {
+        db = fsMod.getFirestore(app);
+      }
+      if (emu) {
+        const [h, p] = emu.firestore.split(':');
+        fsMod.connectFirestoreEmulator(db, h, Number(p));
+      }
+      fs = fsMod;
+    })();
+    initPromise.catch(() => { initPromise = null; });
+  }
+  return initPromise;
+}
+
+const withId = (snap) => ({ ...C.stripInternal(snap.data()), id: snap.id });
+
+/* ---------- อ่านข้อมูล ---------- */
+
+/**
+ * ติดตามข้อมูลแบบเรียลไทม์ — onData({ ...meta, competitions }, { fromCache }) ถูกเรียกทุกครั้งที่ข้อมูลเปลี่ยน
+ * คืนค่าฟังก์ชันสำหรับยกเลิกการติดตาม
+ */
+export async function watchData(onData, onError) {
+  await init();
+  let comps = null;
+  let meta = {};
+  let compsFromCache = true;
+  const emit = () => { if (comps) onData({ ...meta, competitions: comps }, { fromCache: compsFromCache }); };
+  const u1 = fs.onSnapshot(fs.collection(db, 'competitions'), (snap) => {
+    // ครั้งแรกที่เปิดแอปแคชยังว่าง — รอข้อมูลจากเซิร์ฟเวอร์ก่อน จะได้ไม่แสดงหน้าว่างชั่วขณะ
+    if (snap.metadata.fromCache && snap.empty && comps === null) return;
+    comps = snap.docs.map(withId);
+    compsFromCache = snap.metadata.fromCache;
+    emit();
+  }, onError);
+  const u2 = fs.onSnapshot(fs.doc(db, 'meta', 'site'), (snap) => {
+    meta = snap.exists() ? C.stripInternal(snap.data()) : {};
+    emit();
+  }, () => { /* อ่าน meta ไม่ได้ก็ยังแสดงข้อมูลได้ */ });
+  return () => { u1(); u2(); };
+}
+
+// ดึงข้อมูลล่าสุดจากเซิร์ฟเวอร์ (ปุ่ม "อัปเดตข้อมูล") — คืนค่า null หากออฟไลน์
+export async function fetchFromServer() {
+  await init();
+  try {
+    const [cs, ms] = await Promise.all([
+      fs.getDocsFromServer(fs.collection(db, 'competitions')),
+      fs.getDocFromServer(fs.doc(db, 'meta', 'site')).catch(() => null),
+    ]);
+    return { ...(ms && ms.exists() ? C.stripInternal(ms.data()) : {}), competitions: cs.docs.map(withId) };
+  } catch (e) {
+    return null;
+  }
+}
+
+/* ---------- ผู้ดูแล (Firebase Authentication) ---------- */
+
+let authPromise = null;
+let auth, au;
+async function initAuth() {
+  await init();
+  if (!authPromise) {
+    authPromise = (async () => {
+      au = await import(`${CDN}/firebase-auth.js`);
+      auth = au.getAuth(app);
+      auth.languageCode = 'th';
+      if (emu) au.connectAuthEmulator(auth, emu.auth, { disableWarnings: true });
+    })();
+    authPromise.catch(() => { authPromise = null; });
+  }
+  return authPromise;
+}
+
+export async function onAuth(cb) {
+  await initAuth();
+  return au.onAuthStateChanged(auth, cb);
+}
+export async function signInEmail(email, password) {
+  await initAuth();
+  return au.signInWithEmailAndPassword(auth, email, password);
+}
+export async function signInGoogle() {
+  await initAuth();
+  return au.signInWithPopup(auth, new au.GoogleAuthProvider());
+}
+export async function resetPassword(email) {
+  await initAuth();
+  return au.sendPasswordResetEmail(auth, email);
+}
+export async function signOutUser() {
+  await initAuth();
+  return au.signOut(auth);
+}
+// ผู้ดูแล = มีเอกสาร admins/{uid} (เพิ่มผ่าน Firebase Console)
+export async function isAdmin(uid) {
+  await init();
+  try {
+    return (await fs.getDoc(fs.doc(db, 'admins', uid))).exists();
+  } catch (e) {
+    return false;
+  }
+}
+
+export function authErrorText(err) {
+  const code = (err && err.code) || '';
+  return ({
+    'auth/invalid-credential': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+    'auth/invalid-login-credentials': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+    'auth/wrong-password': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+    'auth/user-not-found': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+    'auth/missing-password': 'กรุณากรอกรหัสผ่าน',
+    'auth/invalid-email': 'รูปแบบอีเมลไม่ถูกต้อง',
+    'auth/user-disabled': 'บัญชีนี้ถูกระงับ',
+    'auth/too-many-requests': 'ลองเข้าสู่ระบบหลายครั้งเกินไป กรุณารอสักครู่',
+    'auth/popup-closed-by-user': 'ปิดหน้าต่างเข้าสู่ระบบก่อนเสร็จสิ้น',
+    'auth/popup-blocked': 'เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ — อนุญาต pop-up หรือใช้อีเมล/รหัสผ่านแทน',
+    'auth/operation-not-allowed': 'ยังไม่ได้เปิดวิธีเข้าสู่ระบบนี้ใน Firebase Console (Authentication → Sign-in method)',
+    'auth/unauthorized-domain': 'โดเมนนี้ยังไม่ได้รับอนุญาต — เพิ่มใน Firebase Console → Authentication → Settings → Authorized domains',
+    'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้',
+    'permission-denied': 'ไม่มีสิทธิ์เขียนข้อมูล — บัญชีนี้ยังไม่ได้เป็นผู้ดูแล หรือยังไม่ได้ deploy firestore.rules',
+  })[code] || (err && err.message) || 'เกิดข้อผิดพลาด';
+}
+
+/* ---------- เขียนข้อมูล (เฉพาะผู้ดูแล — บังคับโดย firestore.rules) ---------- */
+
+function stamp() {
+  const u = auth && auth.currentUser;
+  return { updatedAt: fs.serverTimestamp(), updatedBy: u ? (u.email || u.uid) : '' };
+}
+function touchMeta(batch) {
+  batch.set(fs.doc(db, 'meta', 'site'), { updated: C.dateKey(new Date()), ...stamp() }, { merge: true });
+}
+
+// บันทึกรายการ (แทนที่ทั้งเอกสาร) — ถ้าเปลี่ยนรหัส จะลบเอกสารเดิมให้
+export async function saveCompetition(comp, previousId) {
+  await initAuth();
+  const { id, ...data } = comp;
+  const batch = fs.writeBatch(db);
+  batch.set(fs.doc(db, 'competitions', id), { ...data, ...stamp() });
+  if (previousId && previousId !== id) batch.delete(fs.doc(db, 'competitions', previousId));
+  touchMeta(batch);
+  await batch.commit();
+}
+
+export async function deleteCompetition(id) {
+  await initAuth();
+  const batch = fs.writeBatch(db);
+  batch.delete(fs.doc(db, 'competitions', id));
+  touchMeta(batch);
+  await batch.commit();
+}
+
+export async function saveMeta(patch) {
+  await initAuth();
+  const batch = fs.writeBatch(db);
+  batch.set(fs.doc(db, 'meta', 'site'), { ...patch, updated: C.dateKey(new Date()), ...stamp() }, { merge: true });
+  await batch.commit();
+}
+
+/**
+ * นำเข้าข้อมูลทั้งชุด (จากไฟล์ JSON) — replace = ลบรายการที่ไม่มีในไฟล์ออกด้วย
+ * แบ่งเป็นชุดละไม่เกิน 400 รายการ (Firestore จำกัด 500 ต่อ batch)
+ */
+export async function importData(data, { replace = false, existingIds = [] } = {}) {
+  await initAuth();
+  const ops = [];
+  const incoming = new Set();
+  for (const c of data.competitions || []) {
+    const { id, ...rest } = c;
+    incoming.add(id);
+    ops.push((b) => b.set(fs.doc(db, 'competitions', id), { ...rest, ...stamp() }));
+  }
+  if (replace) for (const id of existingIds) if (!incoming.has(id)) ops.push((b) => b.delete(fs.doc(db, 'competitions', id)));
+  const meta = {};
+  if (data.title) meta.title = data.title;
+  if (typeof data.sample === 'boolean') meta.sample = data.sample;
+  ops.push((b) => b.set(fs.doc(db, 'meta', 'site'), { ...meta, updated: C.dateKey(new Date()), ...stamp() }, { merge: true }));
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = fs.writeBatch(db);
+    ops.slice(i, i + 400).forEach((op) => op(batch));
+    await batch.commit();
+  }
+  return incoming.size;
+}
+
+/* ---------- แจ้งเตือนแบบ Push (Firebase Cloud Messaging) ---------- */
+
+let msgMod = null;
+async function messaging() {
+  await init();
+  if (!msgMod) msgMod = await import(`${CDN}/firebase-messaging.js`);
+  if (!(await msgMod.isSupported())) {
+    const err = new Error('อุปกรณ์/เบราว์เซอร์นี้ไม่รองรับ push (บน iPhone ต้องติดตั้งแอปลงหน้าจอโฮมก่อน)');
+    err.code = 'push/unsupported';
+    throw err;
+  }
+  return msgMod.getMessaging(app);
+}
+
+function platform() {
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/Android/i.test(ua)) return 'android';
+  return 'web';
+}
+
+// prefs: { leadDays, scope, notifyOpen, overdue, followed: [] }
+async function writeSubscription(token, prefs) {
+  await fs.setDoc(fs.doc(db, 'subscriptions', token), {
+    token,
+    enabled: true,
+    leadDays: prefs.leadDays,
+    scope: prefs.scope,
+    notifyOpen: !!prefs.notifyOpen,
+    overdue: !!prefs.overdue,
+    followed: (prefs.followed || []).slice(0, 500),
+    platform: platform(),
+    updatedAt: fs.serverTimestamp(),
+  }, { merge: true });
+}
+
+// ลงทะเบียนรับ push — ต้องได้รับอนุญาตแจ้งเตือนก่อน และใช้ Service Worker ของแอป
+export async function subscribePush(registration, prefs) {
+  const m = await messaging();
+  const token = await msgMod.getToken(m, { vapidKey: config.vapidKey, serviceWorkerRegistration: registration });
+  if (!token) throw new Error('ไม่ได้รับ token สำหรับ push');
+  const old = await C.kv.get('pushToken');
+  if (old && old !== token) await fs.deleteDoc(fs.doc(db, 'subscriptions', old)).catch(() => {});
+  await writeSubscription(token, prefs);
+  await C.kv.set('pushToken', token);
+  return token;
+}
+
+// อัปเดตการตั้งค่า/รายการที่ติดตามไปยังเซิร์ฟเวอร์
+export async function updatePush(prefs) {
+  const token = await C.kv.get('pushToken');
+  if (!token) return;
+  await init();
+  await writeSubscription(token, prefs);
+}
+
+export async function unsubscribePush() {
+  const token = await C.kv.get('pushToken');
+  await C.kv.set('pushToken', null);
+  if (!token) return;
+  await init();
+  await fs.deleteDoc(fs.doc(db, 'subscriptions', token)).catch(() => {});
+  try {
+    const m = await messaging();
+    await msgMod.deleteToken(m);
+  } catch (e) { /* ignore */ }
+}

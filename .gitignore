@@ -1,3 +1,8 @@
 node_modules/
 _site/
 .DS_Store
+calendar.ics
+functions/core.js
+functions/node_modules/
+.firebase/
+*-debug.log

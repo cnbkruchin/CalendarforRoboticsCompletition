@@ -1,8 +1,8 @@
-// หน้าจัดการข้อมูล: แก้ไขรายการแข่งขันแล้วบันทึก (commit) ลงไฟล์ JSON บน GitHub โดยตรง
-import { state, setData } from '../state.js';
+// หน้าจัดการข้อมูล: ผู้ดูแลเข้าสู่ระบบด้วย Firebase Authentication แล้วแก้ไขข้อมูลใน Firestore ได้ทันที (อัปเดตแบบเรียลไทม์)
+import { state, SOURCE } from '../state.js';
 import { icon } from '../icons.js';
 import { esc, toast, download, empty } from '../ui.js';
-import { loadConfig, saveConfig, forgetToken, fetchFile, saveFile, saveTextFile, pagesUrl } from '../github.js';
+import * as fb from '../firebase.js';
 
 const C = self.RoboCore;
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -23,34 +23,14 @@ function clean(v) {
   return v;
 }
 
-// สถานะการแก้ไขคงอยู่ตลอดการใช้งาน (แม้สลับหน้า)
-const session = { draft: null, original: null, sha: null, source: 'site', dirty: false, busy: false };
-
-async function ensureDraft() {
-  if (session.draft) return;
-  const saved = await C.kv.get('adminDraft');
-  if (saved && saved.draft) Object.assign(session, saved, { busy: false });
-  else if (state.data) {
-    const { competitions, ...rest } = state.data;
-    session.original = { ...rest, competitions: clone(competitions) };
-    delete session.original.$schema;
-    session.original = clean({ $schema: './schema.json', ...session.original });
-    session.draft = clone(session.original);
-    session.source = 'site';
-  }
-}
-function persist() {
-  C.kv.set('adminDraft', session.dirty ? { draft: session.draft, original: session.original, sha: session.sha, source: session.source, dirty: true } : null);
-}
-function markDirty() { session.dirty = true; persist(); }
 
 function slugify(s) {
   return String(s || '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '')
     .replace(/[_\s]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 }
-function uniqueId(base, exceptIdx) {
+function uniqueId(base, exceptId) {
   let id = base || `comp-${Date.now().toString(36)}`;
-  const taken = (x) => session.draft.competitions.some((c, i) => c.id === x && i !== exceptIdx);
+  const taken = (x) => state.list.some((c) => c.id === x && c.id !== exceptId);
   let n = 2;
   const root = id;
   while (taken(id)) id = `${root}-${n++}`;
@@ -167,9 +147,8 @@ function readEditor(form, base) {
   return out;
 }
 
-function openEditor(idx, onDone) {
-  const isNew = idx == null;
-  const base = isNew ? {} : session.draft.competitions[idx];
+
+function openEditor(base, isNew, onSave) {
   const dlg = document.createElement('dialog');
   dlg.setAttribute('aria-label', isNew ? 'เพิ่มรายการแข่งขัน' : 'แก้ไขรายการแข่งขัน');
   dlg.innerHTML = editorHtml(base, isNew);
@@ -186,220 +165,254 @@ function openEditor(idx, onDone) {
     const rm = e.target.closest('[data-cat-remove]');
     if (rm) rm.closest('[data-cat]').remove();
   });
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const obj = readEditor(form, base);
-    if (!obj.id) obj.id = uniqueId(slugify(obj.nameEn || obj.name) || null, isNew ? -1 : idx);
+    const obj = clean(readEditor(form, base));
+    if (!obj.id) obj.id = uniqueId(slugify(obj.nameEn || obj.name) || null, isNew ? null : base.id);
     const { errors, warnings } = C.validate({ competitions: [obj] });
-    if (session.draft.competitions.some((c, i) => c.id === obj.id && i !== idx)) errors.unshift('รหัส (id) นี้ถูกใช้แล้ว');
+    if (state.list.some((c) => c.id === obj.id && (isNew || c.id !== base.id))) errors.unshift('รหัส (id) นี้ถูกใช้แล้ว');
     const box = form.querySelector('[data-errors]');
     if (errors.length) {
       box.innerHTML = `<div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>กรุณาแก้ไขข้อมูล</strong><ul class="errors">${errors.map((x) => `<li>${esc(x.replace(/^#1 \([^)]*\): /, ''))}</li>`).join('')}</ul></div></div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    // ลำดับตามวันแข่งขันเพื่อให้ไฟล์อ่านง่าย
-    const list = session.draft.competitions;
-    if (isNew) list.push(obj); else list[idx] = obj;
-    list.sort((a, b) => String(a.event.start).localeCompare(String(b.event.start)));
-    markDirty();
-    close();
-    toast(warnings.length ? `บันทึกแล้ว (มีคำเตือน ${warnings.length} ข้อ)` : 'บันทึกรายการในฉบับร่างแล้ว', { tone: 'success' });
-    onDone();
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await onSave(obj);
+      close();
+      toast(warnings.length ? `บันทึกแล้ว (มีคำเตือน ${warnings.length} ข้อ)` : 'บันทึกลงฐานข้อมูลแล้ว', { tone: 'success' });
+    } catch (err) {
+      submit.disabled = false;
+      box.innerHTML = `<div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>บันทึกไม่สำเร็จ</strong><span>${esc(fb.authErrorText(err))}</span></div></div>`;
+    }
   });
   dlg.showModal();
   form.querySelector('[name="name"]').focus();
 }
 
+/* ---------- สถานะการเข้าสู่ระบบ ---------- */
+
+const session = { ready: false, listening: false, user: null, admin: false };
+
+function rerenderIfHere() {
+  if (/^#\/admin/.test(location.hash)) window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+async function ensureAuthListener() {
+  if (session.listening) return;
+  session.listening = true;
+  try {
+    await fb.onAuth(async (user) => {
+      session.user = user;
+      session.admin = user ? await fb.isAdmin(user.uid) : false;
+      session.ready = true;
+      rerenderIfHere();
+    });
+  } catch (err) {
+    session.listening = false;
+    session.ready = true;
+    session.error = err;
+    rerenderIfHere();
+  }
+}
+
+/* ---------- ส่วนต่าง ๆ ของหน้า ---------- */
+
+function setupCard() {
+  const host = location.hostname || 'โดเมนของคุณ';
+  return `<section class="card" aria-labelledby="setup-t">
+    <div class="card-head"><h2 id="setup-t">${icon('database')}เชื่อมต่อ Firebase</h2><span class="badge tone-warning">${icon('alert')}ยังไม่ได้ตั้งค่า</span></div>
+    <p class="muted small" style="margin-bottom:12px">ตอนนี้แอปแสดงข้อมูลตัวอย่างจากไฟล์ <code>data/competitions.json</code> (อ่านอย่างเดียว) ทำตามขั้นตอนนี้เพื่อใช้ฐานข้อมูล Firebase จริง</p>
+    <ol class="steps-howto">
+      <li>สร้างโปรเจกต์ที่ <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase Console</a></li>
+      <li><strong>Firestore Database</strong> → Create database → เลือก region <code>asia-southeast1</code> (สิงคโปร์) → Production mode</li>
+      <li><strong>Authentication</strong> → Sign-in method → เปิด <em>Email/Password</em> (และ <em>Google</em> ถ้าต้องการ) → แท็บ Users → Add user สำหรับผู้ดูแล</li>
+      <li><strong>Authentication → Settings → Authorized domains</strong> → เพิ่ม <code>${esc(host)}</code></li>
+      <li><strong>Project settings</strong> → Your apps → เพิ่ม Web app → คัดลอกค่า <code>firebaseConfig</code> ไปใส่ในไฟล์ <code>js/firebase-config.js</code></li>
+      <li>นำกฎความปลอดภัยจากไฟล์ <code>firestore.rules</code> ไปใช้ (Firestore → Rules → วาง → Publish หรือ <code>firebase deploy --only firestore:rules</code>)</li>
+      <li>เปิดหน้านี้อีกครั้ง → เข้าสู่ระบบ → ทำตามคำแนะนำเพื่อเพิ่มตัวเองเป็นผู้ดูแล → นำเข้าข้อมูล</li>
+    </ol>
+  </section>`;
+}
+
+function authCard() {
+  if (!session.ready) {
+    return `<section class="card"><div class="empty">${icon('refresh', 'spin')}<strong>กำลังเชื่อมต่อ Firebase…</strong></div></section>`;
+  }
+  if (session.error) {
+    return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>เชื่อมต่อ Firebase ไม่ได้</strong><span>${esc(fb.authErrorText(session.error))}</span></div></div></section>`;
+  }
+  const u = session.user;
+  if (!u) {
+    return `<section class="card" aria-labelledby="auth-t">
+      <div class="card-head"><h2 id="auth-t">${icon('lock')}เข้าสู่ระบบผู้ดูแล</h2></div>
+      <form class="stack" data-login style="max-width:420px">
+        <label class="field"><span>อีเมล</span><input type="email" name="email" autocomplete="username" required></label>
+        <label class="field"><span>รหัสผ่าน</span><input type="password" name="password" autocomplete="current-password" required></label>
+        <div class="row">
+          <button class="btn btn-primary" type="submit">${icon('lock')}เข้าสู่ระบบ</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-reset-pw>ลืมรหัสผ่าน</button>
+        </div>
+        <div class="row" style="gap:12px"><span class="subtle small">หรือ</span>
+          <button class="btn" type="button" data-google>${icon('globe')}เข้าสู่ระบบด้วย Google</button></div>
+        <div data-auth-msg></div>
+      </form>
+      <p class="small subtle" style="margin-top:12px">ผู้ใช้ทั่วไปไม่ต้องเข้าสู่ระบบ — ดูข้อมูลและรับการแจ้งเตือนได้ทันที</p>
+    </section>`;
+  }
+  return `<section class="card" aria-labelledby="auth-t">
+    <div class="card-head"><h2 id="auth-t">${icon('users')}บัญชีผู้ใช้</h2>
+      <button class="btn btn-sm" type="button" data-signout>ออกจากระบบ</button></div>
+    <div class="split">
+      <div style="min-width:0"><strong>${esc(u.email || u.displayName || 'ผู้ใช้')}</strong>
+        <div class="small subtle">UID: <code>${esc(u.uid)}</code></div></div>
+      ${session.admin ? `<span class="badge tone-good">${icon('check')}ผู้ดูแล</span>` : `<span class="badge tone-warning">${icon('alert')}ยังไม่มีสิทธิ์แก้ไข</span>`}
+    </div>
+    ${session.admin ? '' : `<div class="banner" style="--tone:var(--warning);margin-top:14px">${icon('info')}
+      <div class="banner-body"><strong>เพิ่มบัญชีนี้เป็นผู้ดูแล</strong>
+      <span class="muted">Firebase Console → Firestore Database → Start collection ชื่อ <code>admins</code> → Document ID = <code>${esc(u.uid)}</code> → เพิ่มฟิลด์ใดก็ได้ (เช่น <code>email</code>) → Save แล้วกลับมาหน้านี้</span></div>
+      <button class="btn btn-sm" type="button" data-action="copy" data-text="${esc(u.uid)}">${icon('copy')}คัดลอก UID</button></div>`}
+  </section>`;
+}
+
+function dataCard(now) {
+  const d = state.data || { competitions: [] };
+  const comps = state.list;
+  const v = C.validate(d);
+  return `<section class="card" aria-labelledby="ls-t">
+    <div class="card-head"><h2 id="ls-t">${icon('list')}รายการแข่งขัน (${comps.length})</h2>
+      <button class="btn btn-primary btn-sm" type="button" data-add>${icon('plus')}เพิ่มรายการ</button></div>
+    <p class="small muted" style="margin:-6px 0 10px">บันทึกแล้วแสดงผลกับผู้ใช้ทุกคนทันที · ข้อมูลล่าสุด ${esc(d.updated ? C.fmtValue(d.updated) : '—')}${state.fromCache ? ' · <span class="dirty">ออฟไลน์ — การแก้ไขจะซิงก์เมื่อออนไลน์</span>' : ''}</p>
+    <label class="check" style="margin-bottom:10px"><input type="checkbox" data-sample ${d.sample ? 'checked' : ''}>ทำเครื่องหมายว่าเป็น “ข้อมูลตัวอย่าง” (แสดงป้ายเตือนบนแดชบอร์ด)</label>
+    ${v.errors.length ? `<div class="banner" style="--tone:var(--critical);margin-bottom:10px">${icon('alertCircle')}<div class="banner-body"><strong>พบข้อผิดพลาด ${v.errors.length} ข้อ</strong><ul class="errors">${v.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : ''}
+    <div class="admin-list">${comps.length ? comps.map((c) => {
+      const st = C.getStatus(c, now);
+      return `<div class="admin-item">
+        <div style="min-width:0"><strong>${esc(c.name)}</strong><small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)} · <code>${esc(c.id)}</code></small></div>
+        <div class="acts">
+          <button class="icon-btn" type="button" data-edit="${esc(c.id)}" aria-label="แก้ไข ${esc(c.name)}">${icon('edit')}</button>
+          <button class="icon-btn" type="button" data-dup="${esc(c.id)}" aria-label="ทำสำเนา ${esc(c.name)}">${icon('copy')}</button>
+          <button class="icon-btn btn-danger" type="button" data-del="${esc(c.id)}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
+        </div></div>`;
+    }).join('') : empty('ฐานข้อมูลยังว่าง', 'เพิ่มรายการใหม่ หรือนำเข้าข้อมูลตัวอย่าง/ไฟล์ JSON ด้านล่าง', 'database')}</div>
+    ${v.warnings.length ? `<details style="margin-top:10px"><summary class="small muted">คำเตือน ${v.warnings.length} ข้อ (ไม่บังคับแก้)</summary><ul class="warnings">${v.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+  </section>`;
+}
+
+function transferCard(canWrite) {
+  return `<section class="card" aria-labelledby="io-t">
+    <div class="card-head"><h2 id="io-t">${icon('upload')}นำเข้า / สำรองข้อมูล</h2></div>
+    <div class="stack">
+      ${canWrite ? `<label class="check"><input type="checkbox" data-replace>แทนที่ทั้งหมด (ลบรายการในฐานข้อมูลที่ไม่มีในไฟล์)</label>
+      <div class="row">
+        <label class="btn" style="cursor:pointer">${icon('upload')}นำเข้าไฟล์ JSON<input type="file" accept="application/json,.json" data-import hidden></label>
+        <button class="btn" type="button" data-import-sample>${icon('database')}นำเข้าข้อมูลตัวอย่าง</button>
+      </div>` : ''}
+      <div class="row"><button class="btn" type="button" data-export>${icon('download')}ดาวน์โหลดสำรองข้อมูล (JSON)</button></div>
+      <p class="small subtle">ไฟล์ JSON ใช้รูปแบบเดียวกับ <code>data/competitions.json</code> (ดูโครงสร้างใน <code>data/schema.json</code>)</p>
+    </div>
+  </section>`;
+}
+
 /* ---------- หน้าหลัก ---------- */
 
-export async function renderAdmin(el) {
-  await ensureDraft();
-  const cfg = loadConfig();
-  const d = session.draft;
+export function renderAdmin(el) {
   const now = new Date();
-  const comps = d ? d.competitions : [];
-  const v = d ? C.validate(d) : { errors: [], warnings: [] };
-  const srcLabel = { site: 'เว็บไซต์ (ฉบับที่เผยแพร่)', github: `GitHub · ${cfg.owner}/${cfg.repo}${cfg.branch ? `@${cfg.branch}` : ''}`, file: 'ไฟล์ที่นำเข้า' }[session.source];
+  const configured = SOURCE === 'firebase';
+  if (configured) ensureAuthListener();
+  const canWrite = configured && session.admin;
 
   el.innerHTML = `<div class="page" style="max-width:980px">
-    <header class="page-head"><div><p class="eyebrow">สำหรับผู้ดูแลข้อมูล</p><h1 tabindex="-1">จัดการข้อมูล</h1></div></header>
-
-    <div class="banner">${icon('info')}<div class="banner-body"><strong>ข้อมูลทั้งหมดเก็บอยู่ในไฟล์ <code>${esc(cfg.path)}</code> บน GitHub</strong>
-      <span class="muted">แก้ไขรายการในหน้านี้แล้วกด “บันทึกขึ้น GitHub” ระบบจะ commit ไฟล์ให้ และ GitHub Actions จะเผยแพร่เว็บใหม่อัตโนมัติภายในราว 1–2 นาที หรือแก้ไขไฟล์ JSON โดยตรงบนเว็บ GitHub ก็ได้</span></div></div>
-
-    <section class="card" aria-labelledby="gh-t">
-      <div class="card-head"><h2 id="gh-t">${icon('cloud')}เชื่อมต่อ GitHub</h2>${cfg.token ? '<span class="badge tone-good">' + icon('check') + 'มีโทเค็นแล้ว</span>' : ''}</div>
-      <form class="stack" data-gh>
-        <div class="form-grid">
-          <label class="field"><span>เจ้าของ (owner)</span><input type="text" name="owner" value="${esc(cfg.owner)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field"><span>Repository</span><input type="text" name="repo" value="${esc(cfg.repo)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field"><span>Branch</span><input type="text" name="branch" value="${esc(cfg.branch)}" placeholder="เว้นว่าง = default branch" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field"><span>ไฟล์ข้อมูล</span><input type="text" name="path" value="${esc(cfg.path)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field span-2"><span>Personal access token (fine-grained)</span>
-            <input type="password" name="token" value="${esc(cfg.token)}" autocomplete="off" placeholder="github_pat_…">
-            <span class="hint">สร้างที่ GitHub → Settings → Developer settings → Fine-grained tokens · เลือกเฉพาะ repository นี้ · สิทธิ์ Contents: Read and write · โทเค็นถูกเก็บในเบราว์เซอร์นี้เท่านั้นและส่งไปที่ api.github.com เท่านั้น</span>
-          </label>
-        </div>
-        <label class="check"><input type="checkbox" name="remember" ${cfg.remember ? 'checked' : ''}>จดจำโทเค็นบนอุปกรณ์นี้ (ไม่แนะนำบนเครื่องสาธารณะ)</label>
-        <div class="row">
-          <button class="btn btn-primary" type="submit">${icon('download')}โหลดข้อมูลจาก GitHub</button>
-          ${cfg.token ? `<button class="btn btn-ghost" type="button" data-forget>${icon('trash')}ลบโทเค็น</button>` : ''}
-        </div>
-      </form>
-    </section>
-
-    <section class="card" aria-labelledby="ls-t">
-      <div class="card-head"><h2 id="ls-t">${icon('list')}รายการแข่งขัน (${comps.length})</h2>
-        <button class="btn btn-primary btn-sm" type="button" data-add>${icon('plus')}เพิ่มรายการ</button></div>
-      <p class="small muted" style="margin:-6px 0 10px">แหล่งที่โหลด: ${esc(srcLabel)}${session.dirty ? ' · <span class="dirty">มีการแก้ไขที่ยังไม่บันทึกขึ้น GitHub</span>' : ''}</p>
-      ${d ? `<label class="check" style="margin-bottom:10px"><input type="checkbox" data-sample ${d.sample ? 'checked' : ''}>ทำเครื่องหมายว่าเป็น “ข้อมูลตัวอย่าง” (แสดงป้ายเตือนบนแดชบอร์ด)</label>` : ''}
-      ${v.errors.length ? `<div class="banner" style="--tone:var(--critical);margin-bottom:10px">${icon('alertCircle')}<div class="banner-body"><strong>พบข้อผิดพลาด ${v.errors.length} ข้อ</strong><ul class="errors">${v.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : ''}
-      <div class="admin-list">${comps.length ? comps.map((c, i) => {
-        const st = C.getStatus(c, now);
-        return `<div class="admin-item">
-          <div style="min-width:0"><strong>${esc(c.name)}</strong><small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)} · <code>${esc(c.id)}</code></small></div>
-          <div class="acts">
-            <button class="icon-btn" type="button" data-edit="${i}" aria-label="แก้ไข ${esc(c.name)}">${icon('edit')}</button>
-            <button class="icon-btn" type="button" data-dup="${i}" aria-label="ทำสำเนา ${esc(c.name)}">${icon('copy')}</button>
-            <button class="icon-btn btn-danger" type="button" data-del="${i}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
-          </div></div>`;
-      }).join('') : empty('ยังไม่มีรายการ', 'กด “เพิ่มรายการ” เพื่อเริ่มต้น', 'list')}</div>
-    </section>
-
-    <section class="card" aria-labelledby="sv-t">
-      <div class="card-head"><h2 id="sv-t">${icon('save')}บันทึกและส่งออก</h2></div>
-      <div class="stack">
-        <label class="field"><span>ข้อความ commit</span><input type="text" data-msg value="อัปเดตข้อมูลการแข่งขัน ${esc(C.fmtDate(now))}"></label>
-        <div class="row">
-          <button class="btn btn-primary" type="button" data-save ${!session.dirty || !cfg.token || v.errors.length ? 'disabled' : ''}>${icon('cloud')}บันทึกขึ้น GitHub</button>
-          <button class="btn" type="button" data-export>${icon('download')}ดาวน์โหลด JSON</button>
-          <label class="btn" style="cursor:pointer">${icon('upload')}นำเข้า JSON<input type="file" accept="application/json,.json" data-import hidden></label>
-          ${session.dirty ? `<button class="btn btn-ghost btn-danger" type="button" data-reset>${icon('refresh')}ยกเลิกการแก้ไขทั้งหมด</button>` : ''}
-        </div>
-        ${!cfg.token ? '<p class="small subtle">ต้องใส่โทเค็นก่อนจึงจะบันทึกขึ้น GitHub ได้ หรือดาวน์โหลด JSON ไปอัปโหลดแทนไฟล์เดิมใน repository</p>' : ''}
-        ${v.warnings.length ? `<details><summary class="small muted">คำเตือน ${v.warnings.length} ข้อ (ไม่บังคับแก้)</summary><ul class="warnings">${v.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
-      </div>
-    </section>
+    <header class="page-head"><div><p class="eyebrow">สำหรับผู้ดูแลข้อมูล</p><h1 tabindex="-1">จัดการข้อมูล</h1></div>
+      ${configured ? `<span class="badge tone-good">${icon('database')}Firebase · ${esc(fb.projectId)}</span>` : ''}</header>
+    ${configured ? authCard() : setupCard()}
+    ${canWrite ? dataCard(now) : ''}
+    ${transferCard(canWrite)}
   </div>`;
 
-  const rerender = () => renderAdmin(el);
-  const ghForm = el.querySelector('[data-gh]');
-  const readCfg = () => {
-    const f = new FormData(ghForm);
-    return {
-      owner: String(f.get('owner') || '').trim(), repo: String(f.get('repo') || '').trim(),
-      branch: String(f.get('branch') || '').trim(), path: String(f.get('path') || '').trim() || 'data/competitions.json',
-      token: String(f.get('token') || '').trim(), remember: !!f.get('remember'),
-    };
+  const exportData = () => {
+    const d = state.data || { competitions: [] };
+    const { _source, ...rest } = d;
+    const out = clean({ $schema: './schema.json', ...rest, competitions: d.competitions.map((c) => C.stripInternal(c)) });
+    out.competitions = out.competitions || [];
+    download(`robocal-backup-${C.dateKey(now)}.json`, `${JSON.stringify(out, null, 2)}\n`, 'application/json');
   };
+  el.querySelector('[data-export]').addEventListener('click', exportData);
 
-  ghForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const c = readCfg();
-    saveConfig(c);
-    if (session.dirty && !confirm('มีการแก้ไขที่ยังไม่บันทึก ต้องการโหลดข้อมูลจาก GitHub ทับหรือไม่?')) return;
-    const btn = ghForm.querySelector('[type="submit"]');
-    btn.disabled = true;
-    try {
-      const { sha, data } = await fetchFile(c);
-      Object.assign(session, { original: clone(data), draft: clone(data), sha, source: 'github', dirty: false });
-      persist();
-      toast(`โหลดข้อมูลจาก GitHub แล้ว (${(data.competitions || []).length} รายการ)`, { tone: 'success' });
-      rerender();
-    } catch (err) {
-      toast(err.message, { tone: 'error', duration: 8000 });
-      btn.disabled = false;
-    }
+  // ----- เข้าสู่ระบบ -----
+  const login = el.querySelector('[data-login]');
+  if (login) {
+    const msg = login.querySelector('[data-auth-msg]');
+    const showErr = (err) => { msg.innerHTML = `<p class="small" style="color:var(--critical)">${esc(fb.authErrorText(err))}</p>`; };
+    login.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(login);
+      const btn = login.querySelector('[type="submit"]');
+      btn.disabled = true;
+      try { await fb.signInEmail(String(f.get('email')).trim(), String(f.get('password'))); } catch (err) { showErr(err); btn.disabled = false; }
+    });
+    login.querySelector('[data-google]').addEventListener('click', async () => {
+      try { await fb.signInGoogle(); } catch (err) { showErr(err); }
+    });
+    login.querySelector('[data-reset-pw]').addEventListener('click', async () => {
+      const email = String(new FormData(login).get('email') || '').trim();
+      if (!email) { msg.innerHTML = '<p class="small subtle">กรอกอีเมลก่อน แล้วกด “ลืมรหัสผ่าน” อีกครั้ง</p>'; return; }
+      try { await fb.resetPassword(email); msg.innerHTML = '<p class="small subtle">ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว</p>'; } catch (err) { showErr(err); }
+    });
+  }
+  const signout = el.querySelector('[data-signout]');
+  if (signout) signout.addEventListener('click', () => fb.signOutUser());
+
+  if (!canWrite) return;
+
+  // ----- แก้ไขข้อมูล -----
+  const fail = (err) => toast(fb.authErrorText(err), { tone: 'error', duration: 8000 });
+  el.querySelector('[data-add]').addEventListener('click', () => openEditor({}, true, (obj) => fb.saveCompetition(obj)));
+  el.querySelector('[data-sample]').addEventListener('change', (e) => {
+    fb.saveMeta({ sample: e.target.checked }).then(() => toast('บันทึกแล้ว', { tone: 'success' }), fail);
   });
-  ghForm.addEventListener('change', () => saveConfig(readCfg()));
-  const forget = el.querySelector('[data-forget]');
-  if (forget) forget.addEventListener('click', () => { forgetToken(); toast('ลบโทเค็นออกจากอุปกรณ์นี้แล้ว'); rerender(); });
-
-  el.querySelector('[data-add]').addEventListener('click', () => { if (session.draft) openEditor(null, rerender); });
-  const sample = el.querySelector('[data-sample]');
-  if (sample) sample.addEventListener('change', () => { session.draft.sample = sample.checked; markDirty(); rerender(); });
-
-  el.querySelector('.admin-list').addEventListener('click', (e) => {
+  el.querySelector('.admin-list').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const list = session.draft.competitions;
-    if (b.dataset.edit != null) openEditor(+b.dataset.edit, rerender);
-    if (b.dataset.dup != null) {
-      const copy = clone(list[+b.dataset.dup]);
-      copy.id = uniqueId(`${copy.id}-copy`, -1);
-      copy.name = `${copy.name} (สำเนา)`;
-      list.splice(+b.dataset.dup + 1, 0, copy);
-      markDirty(); rerender();
-      openEditor(+b.dataset.dup + 1, rerender);
+    const find = (id) => state.list.find((c) => c.id === id);
+    if (b.dataset.edit) {
+      const c = clone(find(b.dataset.edit));
+      openEditor(c, false, (obj) => fb.saveCompetition(obj, c.id));
     }
-    if (b.dataset.del != null) {
-      const c = list[+b.dataset.del];
-      if (!confirm(`ลบ “${c.name}” ออกจากข้อมูล?`)) return;
-      list.splice(+b.dataset.del, 1);
-      markDirty(); rerender();
-      toast('ลบรายการแล้ว (ยังไม่ได้บันทึกขึ้น GitHub)');
+    if (b.dataset.dup) {
+      const copy = clone(find(b.dataset.dup));
+      copy.id = uniqueId(`${copy.id}-copy`, null);
+      copy.name = `${copy.name} (สำเนา)`;
+      openEditor(copy, true, (obj) => fb.saveCompetition(obj));
+    }
+    if (b.dataset.del) {
+      const c = find(b.dataset.del);
+      if (!c || !confirm(`ลบ “${c.name}” ออกจากฐานข้อมูล? (ผู้ใช้ทุกคนจะไม่เห็นรายการนี้อีก)`)) return;
+      try { await fb.deleteCompetition(c.id); toast('ลบรายการแล้ว'); } catch (err) { fail(err); }
     }
   });
 
-  el.querySelector('[data-export]').addEventListener('click', () => {
-    if (!session.draft) return;
-    download('competitions.json', `${JSON.stringify(clean({ ...session.draft, updated: C.dateKey(new Date()) }), null, 2)}\n`, 'application/json');
-  });
+  // ----- นำเข้า -----
+  const doImport = async (data, label) => {
+    const res = C.validate(data);
+    if (res.errors.length) throw new Error(`ข้อมูลมีข้อผิดพลาด ${res.errors.length} ข้อ: ${res.errors[0]}`);
+    const replace = el.querySelector('[data-replace]').checked;
+    if (!confirm(`นำเข้า ${data.competitions.length} รายการจาก${label}${replace ? ' และลบรายการอื่นที่ไม่มีในไฟล์' : ''}?`)) return;
+    const n = await fb.importData(data, { replace, existingIds: state.list.map((c) => c.id) });
+    toast(`นำเข้า ${n} รายการแล้ว`, { tone: 'success' });
+  };
   el.querySelector('[data-import]').addEventListener('change', async (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      const res = C.validate(data);
-      if (res.errors.length) throw new Error(`ไฟล์มีข้อผิดพลาด ${res.errors.length} ข้อ: ${res.errors[0]}`);
-      Object.assign(session, { draft: data, source: 'file' });
-      markDirty();
-      toast(`นำเข้า ${data.competitions.length} รายการแล้ว`, { tone: 'success' });
-      rerender();
-    } catch (err) {
-      toast(err.message || 'อ่านไฟล์ไม่ได้', { tone: 'error', duration: 8000 });
-    }
+    try { await doImport(JSON.parse(await file.text()), 'ไฟล์'); } catch (err) { fail(err); }
   });
-  const reset = el.querySelector('[data-reset]');
-  if (reset) reset.addEventListener('click', () => {
-    if (!confirm('ยกเลิกการแก้ไขทั้งหมดที่ยังไม่บันทึก?')) return;
-    session.draft = clone(session.original);
-    session.dirty = false; persist(); rerender();
-  });
-
-  el.querySelector('[data-save]').addEventListener('click', async (e) => {
-    const c = readCfg();
-    saveConfig(c);
-    const btn = e.currentTarget;
-    if (session.source !== 'github' && !confirm('ข้อมูลนี้ไม่ได้โหลดจาก GitHub โดยตรง การบันทึกจะเขียนทับไฟล์บน GitHub ทั้งไฟล์ ดำเนินการต่อหรือไม่?')) return;
-    btn.disabled = true;
-    btn.innerHTML = `${icon('refresh', 'spin')}กำลังบันทึก…`;
+  el.querySelector('[data-import-sample]').addEventListener('click', async () => {
     try {
-      let sha = session.source === 'github' ? session.sha : null;
-      if (!sha) {
-        try { sha = (await fetchFile(c)).sha; } catch (err) { if (err.status !== 404) throw err; }
-      }
-      const data = clean({ ...session.draft, updated: C.dateKey(new Date()) });
-      const msg = el.querySelector('[data-msg]').value.trim() || 'อัปเดตข้อมูลการแข่งขัน';
-      const res = await saveFile(c, data, sha, msg);
-      Object.assign(session, { draft: clone(data), original: clone(data), sha: res.sha, source: 'github', dirty: false });
-      persist();
-      setData(data);
-      // อัปเดตไฟล์ปฏิทิน calendar.ics (สำหรับผู้ที่สมัครรับปฏิทิน) ให้ตรงกับข้อมูลล่าสุด
-      const icsPath = c.path.replace(/[^/]*$/, '').replace(/data\/$/, '') + 'calendar.ics';
-      try {
-        const site = pagesUrl(c);
-        const ics = C.buildICS(C.normalize(data).competitions, { siteUrl: site, name: data.title || 'ปฏิทินการแข่งขันหุ่นยนต์' });
-        await saveTextFile(c, icsPath, ics, `อัปเดต calendar.ics (${msg})`);
-      } catch (err) {
-        toast(`บันทึกข้อมูลแล้ว แต่อัปเดต calendar.ics ไม่สำเร็จ: ${err.message}`, { tone: 'error', duration: 9000 });
-      }
-      toast(`บันทึกขึ้น GitHub แล้ว · <a href="${esc(res.commitUrl)}" target="_blank" rel="noopener">ดู commit</a> · เว็บจะอัปเดตใน 1–2 นาที`, { tone: 'success', html: true, duration: 9000 });
-    } catch (err) {
-      toast(err.message, { tone: 'error', duration: 9000 });
-      btn.disabled = false;
-      btn.innerHTML = `${icon('cloud')}บันทึกขึ้น GitHub`;
-    }
+      const data = await (await fetch('data/competitions.json', { cache: 'no-cache' })).json();
+      await doImport(data, 'ข้อมูลตัวอย่าง');
+    } catch (err) { fail(err); }
   });
 }
