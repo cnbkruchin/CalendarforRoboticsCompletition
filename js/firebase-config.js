@@ -2,6 +2,7 @@
 const firebaseConfig = {
   apiKey: "AIzaSyANdL4jwUKLG3UpD3pgWhFd7UKzUmOVcQ8",
   authDomain: "calendarroboticscompetition.firebaseapp.com",
+  databaseURL: "https://calendarroboticscompetition-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "calendarroboticscompetition",
   storageBucket: "calendarroboticscompetition.firebasestorage.app",
   messagingSenderId: "614382603626",
