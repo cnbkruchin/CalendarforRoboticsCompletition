@@ -19,6 +19,16 @@ const STATUS_ICON = {
 export const KIND_ICON = { 'reg-open': 'calendarPlus', 'reg-close': 'hourglass', 'reg-closed': 'lock', event: 'trophy', ongoing: 'radio' };
 export const KIND_LABEL = { 'reg-open': 'เปิดรับสมัคร', 'reg-close': 'ปิดรับสมัคร', 'reg-closed': 'ปิดรับสมัครแล้ว', event: 'วันแข่งขัน', ongoing: 'กำลังแข่งขัน' };
 
+// ระดับความเร่งด่วน (ใช้ทั้งแดชบอร์ด การ์ด และแจ้งเตือน) — สีมาพร้อมไอคอนและข้อความเสมอ
+export const URGENCY = {
+  critical: { label: 'ด่วนมาก', hint: 'ภายใน 1 วัน', icon: 'alertCircle' },
+  serious: { label: 'ด่วน', hint: 'ภายใน 2–3 วัน', icon: 'alert' },
+  warning: { label: 'สัปดาห์นี้', hint: 'ภายใน 4–7 วัน', icon: 'hourglass' },
+  plan: { label: 'เตรียมตัว', hint: 'อีก 8–30 วัน', icon: 'calendar' },
+  overdue: { label: 'เลยกำหนดแล้ว', hint: 'ปิดรับสมัครไปแล้ว', icon: 'lock' },
+};
+export const urgencyOf = (days) => (days <= 1 ? 'critical' : days <= 3 ? 'serious' : days <= 7 ? 'warning' : 'plan');
+
 export function statusBadge(st, extra = '') {
   let tone = st.tone;
   if (st.key === 'closing' && st.days != null && st.days <= 1) tone = 'critical';
@@ -76,16 +86,17 @@ export function regMeter(c, st, now) {
   if (!r.close) return '';
   const p = C.registrationProgress(c, now);
   const t = C.timeline(c);
-  let tone = 'good', right = '';
-  if (st.key === 'soon') { tone = 'neutral'; right = `เปิดรับ${C.relDays(st.days)}`; }
+  let tone = 'good', right = '', u = 'info';
+  if (st.key === 'soon') { tone = 'neutral'; u = 'info'; right = `เปิดรับ${C.relDays(st.days)}`; }
   else if (st.key === 'open' || st.key === 'closing') {
     const d = C.daysBetween(now, t.regClose);
     tone = d <= 1 ? 'critical' : d <= 3 ? 'serious' : d <= 7 ? 'warning' : 'good';
-    right = d === 0 ? 'ปิดรับวันนี้' : `เหลือ ${d} วัน`;
-  } else { tone = 'neutral'; right = 'ปิดรับแล้ว'; }
+    u = urgencyOf(d);
+    right = d === 0 ? 'ปิดรับวันนี้' : d === 1 ? 'ปิดรับพรุ่งนี้' : `เหลือ ${d} วัน`;
+  } else { tone = 'neutral'; u = 'overdue'; right = 'ปิดรับแล้ว'; }
   const pct = p == null ? (st.key === 'soon' ? 0 : 100) : Math.round(p * 100);
   return `<div class="reg">
-    <div class="reg-row"><span>รับสมัคร ${esc(C.fmtRange(t.regOpen || t.regClose, t.regClose))}</span><b>${esc(right)}</b></div>
+    <div class="reg-row"><span>รับสมัคร ${esc(C.fmtRange(t.regOpen || t.regClose, t.regClose))}</span><b class="dpill u-${u}">${icon(URGENCY[u] ? URGENCY[u].icon : 'clock')}${esc(right)}</b></div>
     <div class="meter m-${tone}" role="progressbar" aria-label="ระยะเวลารับสมัครที่ผ่านไป" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
   </div>`;
 }
@@ -95,7 +106,9 @@ export function compCard(c, now = new Date()) {
   const t = C.timeline(c);
   const href = `#/event/${encodeURIComponent(c.id)}`;
   const level = levelLabel(c);
-  return `<article class="card comp ${c.status === 'cancelled' ? 'is-cancelled' : ''}">
+  const regOpen = st.key === 'open' || st.key === 'closing';
+  const u = regOpen ? urgencyOf(C.daysBetween(now, t.regClose)) : st.key === 'ongoing' ? 'live' : '';
+  return `<article class="card comp ${c.status === 'cancelled' ? 'is-cancelled' : ''} ${u ? `has-u u-${u}` : ''}">
     <div class="comp-head">
       ${dateBox(t.start)}
       <div>

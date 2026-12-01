@@ -422,6 +422,8 @@
   function stripInternal(o) {
     const out = Object.assign({}, o);
     delete out.updatedAt; delete out.updatedBy;
+    // ฟิลด์ที่ขึ้นต้นด้วย _ ใช้แสดงผลในแอปเท่านั้น (เช่น ผู้แก้ไขล่าสุด) ไม่บันทึกลงฐานข้อมูล
+    for (const k of Object.keys(out)) if (k.charAt(0) === '_') delete out[k];
     return out;
   }
 

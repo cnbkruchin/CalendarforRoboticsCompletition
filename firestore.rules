@@ -2,7 +2,12 @@ rules_version = '2';
 
 // กฎความปลอดภัยของฐานข้อมูล RoboCal
 // - ทุกคนอ่านข้อมูลการแข่งขันได้ (ไม่ต้องเข้าสู่ระบบ)
-// - เขียนได้เฉพาะผู้ดูแล = ผู้ใช้ที่มีเอกสาร admins/{uid} (เพิ่มผ่าน Firebase Console)
+// - ผู้ดูแลมีหลายระดับ (เก็บใน admins/{uid}.role):
+//     owner     เจ้าของระบบ   : ทำได้ทุกอย่าง รวมถึงจัดการผู้ดูแลทุกระดับ
+//     admin     ผู้ดูแลระบบ    : จัดการข้อมูลทั้งหมด + จัดการผู้แก้ไข/ผู้ดูแลรายการ
+//     editor    ผู้แก้ไขข้อมูล  : เพิ่ม/แก้ไขรายการ (ลบ/นำเข้า/ตั้งค่าเว็บไม่ได้)
+//     organizer ผู้ดูแลรายการ  : แก้ไขเฉพาะรายการที่ได้รับมอบหมาย (admins/{uid}.competitions)
+//   เอกสาร admins ที่ไม่มีฟิลด์ role (สร้างก่อนมีระบบระดับ) ถือเป็น owner
 // - อุปกรณ์ลงทะเบียนรับ push ได้เอง แต่ไม่มีใครอ่านรายการ token ของผู้อื่นได้
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -10,36 +15,91 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null;
     }
-    function isAdmin() {
-      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    function adminPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
+    }
+    function isStaff() {
+      return signedIn() && exists(adminPath(request.auth.uid))
+        && get(adminPath(request.auth.uid)).data.get('active', true) == true;
+    }
+    function myRole() {
+      return isStaff() ? get(adminPath(request.auth.uid)).data.get('role', 'owner') : '';
+    }
+    function hasRole(roles) {
+      return myRole() in roles;
+    }
+    function assigned(id) {
+      return id in get(adminPath(request.auth.uid)).data.get('competitions', []);
+    }
+    function canEdit(id) {
+      return hasRole(['owner', 'admin', 'editor']) || (hasRole(['organizer']) && assigned(id));
+    }
+    function validCompetition(id) {
+      let d = request.resource.data;
+      return id.matches('^[a-z0-9][a-z0-9-]*$')
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 300
+        && d.event is map && d.event.start is string
+        && (!('categories' in d) || d.categories is list)
+        && (!('documents' in d) || (d.documents is list && d.documents.size() <= 30));
     }
 
     // ข้อมูลการแข่งขัน (doc id = รหัสรายการ ใช้ใน URL)
     match /competitions/{id} {
       allow read: if true;
-      allow delete: if isAdmin();
-      allow create, update: if isAdmin()
-        && id.matches('^[a-z0-9][a-z0-9-]*$')
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 300
-        && request.resource.data.event is map
-        && request.resource.data.event.start is string
-        && (!('categories' in request.resource.data) || request.resource.data.categories is list)
-        && (!('documents' in request.resource.data)
-            || (request.resource.data.documents is list && request.resource.data.documents.size() <= 30));
+      allow create: if hasRole(['owner', 'admin', 'editor']) && validCompetition(id);
+      allow update: if canEdit(id) && validCompetition(id);
+      allow delete: if hasRole(['owner', 'admin']);
     }
 
     // ข้อมูลรวมของเว็บไซต์ (meta/site: title, sample, updated)
+    // ผู้แก้ไขทุกระดับอัปเดตได้เฉพาะ "เวลาแก้ไขล่าสุด"; ตั้งค่าอื่นได้เฉพาะ owner/admin
     match /meta/{doc} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if hasRole(['owner', 'admin']);
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['updated', 'updatedAt', 'updatedBy']);
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updated', 'updatedAt', 'updatedBy']);
     }
 
-    // รายชื่อผู้ดูแล — ผู้ใช้ตรวจสิทธิ์ของตัวเองได้ แก้ไขได้ทาง Console เท่านั้น
+    // รายชื่อผู้ดูแล
     match /admins/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
-      allow list, write: if false;
+      function validAdmin() {
+        let d = request.resource.data;
+        return d.role in ['owner', 'admin', 'editor', 'organizer']
+          && (!('competitions' in d) || (d.competitions is list && d.competitions.size() <= 200))
+          && (!('active' in d) || d.active is bool);
+      }
+      function lowRole(r) {
+        return r in ['editor', 'organizer'];
+      }
+      allow get: if signedIn() && (request.auth.uid == uid || hasRole(['owner', 'admin']));
+      allow list: if hasRole(['owner', 'admin']);
+      // owner เพิ่ม/แก้ไขได้ทุกระดับ · admin จัดการได้เฉพาะ editor/organizer
+      allow create: if validAdmin()
+        && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(request.resource.data.role)));
+      allow update: if validAdmin()
+        && (hasRole(['owner'])
+            || (hasRole(['admin']) && lowRole(resource.data.get('role', 'owner')) && lowRole(request.resource.data.role)))
+        // ห้ามเปลี่ยนระดับหรือปิดบัญชีของตัวเอง (กันล็อกตัวเองออกจากระบบ)
+        && (uid != request.auth.uid
+            || (request.resource.data.role == resource.data.get('role', 'owner')
+                && request.resource.data.get('active', true) == true));
+      allow delete: if uid != request.auth.uid
+        && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(resource.data.get('role', 'owner'))));
+    }
+
+    // คำขอสิทธิ์ผู้ดูแล: ผู้ใช้ที่เข้าสู่ระบบแล้วส่งคำขอของตัวเองได้ · owner/admin อนุมัติหรือปฏิเสธ
+    match /accessRequests/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || hasRole(['owner', 'admin']));
+      allow list: if hasRole(['owner', 'admin']);
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'name', 'message', 'requestedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100
+        && request.resource.data.get('message', '') is string && request.resource.data.get('message', '').size() <= 500
+        && request.resource.data.requestedAt == request.time;
+      allow delete: if signedIn() && (request.auth.uid == uid || hasRole(['owner', 'admin']));
     }
 
     // การลงทะเบียนรับแจ้งเตือนแบบ push (doc id = FCM token ของอุปกรณ์)

@@ -67,7 +67,12 @@ async function init() {
   return initPromise;
 }
 
-const withId = (snap) => ({ ...C.stripInternal(snap.data()), id: snap.id });
+// ข้อมูลรายการ + ผู้แก้ไขล่าสุด (_by, _at) สำหรับแสดงในหน้าผู้ดูแล — ไม่ถูกบันทึกกลับลงฐานข้อมูล
+const withId = (snap) => {
+  const d = snap.data();
+  const at = d.updatedAt && typeof d.updatedAt.toMillis === 'function' ? d.updatedAt.toMillis() : null;
+  return { ...C.stripInternal(d), id: snap.id, ...(d.updatedBy ? { _by: d.updatedBy } : {}), ...(at ? { _at: at } : {}) };
+};
 
 /* ---------- อ่านข้อมูล ---------- */
 
@@ -147,14 +152,94 @@ export async function signOutUser() {
   await initAuth();
   return au.signOut(auth);
 }
-// ผู้ดูแล = มีเอกสาร admins/{uid} (เพิ่มผ่าน Firebase Console)
-export async function isAdmin(uid) {
+// ---------- ผู้ดูแลหลายระดับ ----------
+// admins/{uid}: { email, name, role: owner|admin|editor|organizer, competitions: [id], active }
+// เอกสารที่ไม่มี role (สร้างก่อนมีระบบระดับ) ถือเป็น owner
+const normProfile = (snap) => {
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  return {
+    uid: snap.id, email: d.email || '', name: d.name || '', role: d.role || 'owner',
+    competitions: Array.isArray(d.competitions) ? d.competitions : [], active: d.active !== false,
+    addedBy: d.addedBy || '', updatedBy: d.updatedBy || '',
+  };
+};
+
+export function currentUser() { return auth ? auth.currentUser : null; }
+
+// ติดตามสิทธิ์ของผู้ใช้คนนี้แบบเรียลไทม์ (เช่น ได้รับอนุมัติ/เปลี่ยนระดับแล้วเห็นผลทันที)
+export async function watchProfile(uid, cb) {
   await init();
-  try {
-    return (await fs.getDoc(fs.doc(db, 'admins', uid))).exists();
-  } catch (e) {
-    return false;
-  }
+  return fs.onSnapshot(fs.doc(db, 'admins', uid), (snap) => cb(normProfile(snap)), () => cb(null));
+}
+export async function watchMyRequest(uid, cb) {
+  await init();
+  return fs.onSnapshot(fs.doc(db, 'accessRequests', uid), (snap) => cb(snap.exists() ? { uid, ...snap.data() } : null), () => cb(null));
+}
+
+export async function signUpEmail(email, password) {
+  await initAuth();
+  return au.createUserWithEmailAndPassword(auth, email, password);
+}
+
+export async function requestAccess({ name, message }) {
+  await initAuth();
+  const u = auth.currentUser;
+  await fs.setDoc(fs.doc(db, 'accessRequests', u.uid), {
+    email: u.email || '', name: String(name || '').slice(0, 100), message: String(message || '').slice(0, 500),
+    requestedAt: fs.serverTimestamp(),
+  });
+}
+export async function cancelRequest() {
+  await initAuth();
+  await fs.deleteDoc(fs.doc(db, 'accessRequests', auth.currentUser.uid));
+}
+
+// สำหรับ owner/admin: รายชื่อผู้ดูแลและคำขอที่รออนุมัติ (เรียลไทม์)
+export async function watchTeam(cb, onError) {
+  await init();
+  let staff = null, requests = null;
+  const emit = () => { if (staff && requests) cb({ staff, requests }); };
+  const u1 = fs.onSnapshot(fs.collection(db, 'admins'), (snap) => { staff = snap.docs.map(normProfile); emit(); }, onError);
+  const u2 = fs.onSnapshot(fs.collection(db, 'accessRequests'), (snap) => {
+    requests = snap.docs.map((d) => {
+      const r = d.data();
+      return { uid: d.id, email: r.email || '', name: r.name || '', message: r.message || '',
+        requestedAt: r.requestedAt && r.requestedAt.toMillis ? r.requestedAt.toMillis() : null };
+    }).sort((a, b) => (a.requestedAt || 0) - (b.requestedAt || 0));
+    emit();
+  }, onError);
+  return () => { u1(); u2(); };
+}
+
+function staffData(p) {
+  const out = {
+    email: p.email || '', name: p.name || '', role: p.role,
+    competitions: p.role === 'organizer' ? (p.competitions || []) : [],
+    active: p.active !== false, ...stamp(),
+  };
+  if (p.addedBy) out.addedBy = p.addedBy;
+  return out;
+}
+export async function saveStaff(uid, profile) {
+  await initAuth();
+  await fs.setDoc(fs.doc(db, 'admins', uid), staffData(profile));
+}
+export async function removeStaff(uid) {
+  await initAuth();
+  await fs.deleteDoc(fs.doc(db, 'admins', uid));
+}
+export async function approveRequest(uid, profile) {
+  await initAuth();
+  const me = auth.currentUser;
+  const batch = fs.writeBatch(db);
+  batch.set(fs.doc(db, 'admins', uid), staffData({ ...profile, addedBy: me.email || me.uid }));
+  batch.delete(fs.doc(db, 'accessRequests', uid));
+  await batch.commit();
+}
+export async function rejectRequest(uid) {
+  await initAuth();
+  await fs.deleteDoc(fs.doc(db, 'accessRequests', uid));
 }
 
 export function authErrorText(err) {
@@ -173,6 +258,9 @@ export function authErrorText(err) {
     'auth/operation-not-allowed': 'ยังไม่ได้เปิดวิธีเข้าสู่ระบบนี้ใน Firebase Console (Authentication → Sign-in method)',
     'auth/unauthorized-domain': 'โดเมนนี้ยังไม่ได้รับอนุญาต — เพิ่มใน Firebase Console → Authentication → Settings → Authorized domains',
     'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้',
+    'auth/email-already-in-use': 'อีเมลนี้มีบัญชีอยู่แล้ว — กด “เข้าสู่ระบบ” แทน',
+    'auth/weak-password': 'รหัสผ่านต้องยาวอย่างน้อย 6 ตัวอักษร',
+    'auth/admin-restricted-operation': 'ระบบปิดการสมัครบัญชีเอง — ให้เจ้าของระบบสร้างบัญชีใน Firebase Console',
     'permission-denied': 'ไม่มีสิทธิ์เขียนข้อมูล — บัญชีนี้ยังไม่ได้เป็นผู้ดูแล หรือยังไม่ได้ deploy firestore.rules',
   })[code] || (err && err.message) || 'เกิดข้อผิดพลาด';
 }
@@ -190,7 +278,7 @@ function touchMeta(batch) {
 // บันทึกรายการ (แทนที่ทั้งเอกสาร) — ถ้าเปลี่ยนรหัส จะลบเอกสารเดิมให้
 export async function saveCompetition(comp, previousId) {
   await initAuth();
-  const { id, ...data } = comp;
+  const { id, ...data } = C.stripInternal(comp);
   const batch = fs.writeBatch(db);
   batch.set(fs.doc(db, 'competitions', id), { ...data, ...stamp() });
   if (previousId && previousId !== id) batch.delete(fs.doc(db, 'competitions', previousId));
@@ -222,7 +310,7 @@ export async function importData(data, { replace = false, existingIds = [] } = {
   const ops = [];
   const incoming = new Set();
   for (const c of data.competitions || []) {
-    const { id, ...rest } = c;
+    const { id, ...rest } = C.stripInternal(c);
     incoming.add(id);
     ops.push((b) => b.set(fs.doc(db, 'competitions', id), { ...rest, ...stamp() }));
   }
@@ -347,7 +435,9 @@ export async function uploadPdf(file, { onProgress, onTask } = {}) {
   await initStorage();
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
   const rand = Math.random().toString(36).slice(2, 8);
-  const path = `documents/${stamp}-${rand}-${safeName(file.name)}`;
+  const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+  if (!uid) { const err = new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนอัปโหลด'); err.code = 'storage/unauthenticated'; throw err; }
+  const path = `documents/${uid}/${stamp}-${rand}-${safeName(file.name)}`;
   const ref = stMod.ref(st, path);
   const task = stMod.uploadBytesResumable(ref, file, {
     contentType: 'application/pdf',

@@ -1,4 +1,4 @@
-// หน้าจัดการข้อมูล: ผู้ดูแลเข้าสู่ระบบด้วย Firebase Authentication แล้วแก้ไขข้อมูลใน Firestore ได้ทันที (อัปเดตแบบเรียลไทม์)
+// หน้าจัดการข้อมูล: ผู้ดูแลหลายระดับ (เจ้าของระบบ / ผู้ดูแลระบบ / ผู้แก้ไขข้อมูล / ผู้ดูแลรายการ) แก้ไขข้อมูลใน Firestore ตามสิทธิ์
 import { state, SOURCE } from '../state.js';
 import { icon } from '../icons.js';
 import { esc, toast, download, empty, docHref } from '../ui.js';
@@ -54,9 +54,9 @@ function catRow(cat = {}) {
   </div>`;
 }
 
-function field(label, name, c, { type = 'text', req = false, span = false, hint = '', placeholder = '' } = {}) {
+function field(label, name, c, { type = 'text', req = false, span = false, hint = '', placeholder = '', readonly = false } = {}) {
   return `<label class="field ${span ? 'span-2' : ''}"><span>${esc(label)}${req ? ' <span class="req">*</span>' : ''}</span>
-    <input type="${type}" name="${name}" value="${esc(get(c, name) || '')}" ${req ? 'required' : ''} placeholder="${esc(placeholder)}">
+    <input type="${type}" name="${name}" value="${esc(get(c, name) || '')}" ${req ? 'required' : ''} ${readonly ? 'readonly' : ''} placeholder="${esc(placeholder)}">
     ${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</label>`;
 }
 function select(label, name, c, options) {
@@ -112,7 +112,7 @@ function docsFieldset(c) {
   </fieldset>`;
 }
 
-function editorHtml(c, isNew) {
+function editorHtml(c, isNew, opts = {}) {
   const close = (c.registration && c.registration.close) || '';
   const closeDate = close.slice(0, 10), closeTime = close.length > 10 ? close.slice(11, 16) : '';
   const view = { ...c, registration: { ...(c.registration || {}), close: closeDate, closeTime } };
@@ -123,7 +123,9 @@ function editorHtml(c, isNew) {
       <div class="form-grid">
         ${field('ชื่อรายการแข่งขัน', 'name', view, { req: true, span: true })}
         ${field('ชื่อภาษาอังกฤษ', 'nameEn', view)}
-        ${field('รหัส (ใช้ใน URL)', 'id', view, { hint: 'a-z, 0-9 และ - · เว้นว่างเพื่อสร้างอัตโนมัติ', placeholder: 'เช่น siam-robo-2027' })}
+        ${field('รหัส (ใช้ใน URL)', 'id', view, opts.lockId
+          ? { readonly: true, hint: 'เปลี่ยนรหัสได้เฉพาะเจ้าของระบบ/ผู้ดูแลระบบ' }
+          : { hint: 'a-z, 0-9 และ - · เว้นว่างเพื่อสร้างอัตโนมัติ', placeholder: 'เช่น siam-robo-2027' })}
         ${field('ผู้จัด', 'organizer', view, { span: true })}
         ${select('ระดับ', 'level', view, [['', '— ไม่ระบุ —'], ...Object.entries(C.LEVELS)])}
         ${select('ภูมิภาค', 'region', view, [['', '— ไม่ระบุ —'], ...C.REGIONS.map((r) => [r, r])])}
@@ -203,10 +205,10 @@ function readEditor(form, base) {
 }
 
 
-function openEditor(base, isNew, onSave) {
+function openEditor(base, isNew, onSave, opts = {}) {
   const dlg = document.createElement('dialog');
   dlg.setAttribute('aria-label', isNew ? 'เพิ่มรายการแข่งขัน' : 'แก้ไขรายการแข่งขัน');
-  dlg.innerHTML = editorHtml(base, isNew);
+  dlg.innerHTML = editorHtml(base, isNew, opts);
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
   const submitBtn = form.querySelector('[type="submit"]');
@@ -340,34 +342,6 @@ function openEditor(base, isNew, onSave) {
   form.querySelector('[name="name"]').focus();
 }
 
-/* ---------- สถานะการเข้าสู่ระบบ ---------- */
-
-const session = { ready: false, listening: false, user: null, admin: false };
-
-function rerenderIfHere() {
-  if (/^#\/admin/.test(location.hash)) window.dispatchEvent(new HashChangeEvent('hashchange'));
-}
-
-async function ensureAuthListener() {
-  if (session.listening) return;
-  session.listening = true;
-  try {
-    await fb.onAuth(async (user) => {
-      session.user = user;
-      session.admin = user ? await fb.isAdmin(user.uid) : false;
-      session.ready = true;
-      rerenderIfHere();
-    });
-  } catch (err) {
-    session.listening = false;
-    session.ready = true;
-    session.error = err;
-    rerenderIfHere();
-  }
-}
-
-/* ---------- ส่วนต่าง ๆ ของหน้า ---------- */
-
 function setupCard() {
   const host = location.hostname || 'โดเมนของคุณ';
   return `<section class="card" aria-labelledby="setup-t">
@@ -386,66 +360,214 @@ function setupCard() {
   </section>`;
 }
 
-function authCard() {
-  if (!session.ready) {
-    return `<section class="card"><div class="empty">${icon('refresh', 'spin')}<strong>กำลังเชื่อมต่อ Firebase…</strong></div></section>`;
+/* ---------- ระดับผู้ดูแลและสิทธิ์ (ต้องตรงกับ firestore.rules / storage.rules) ---------- */
+
+const ROLES = {
+  owner:     { label: 'เจ้าของระบบ',   u: 'live',    icon: 'star',     desc: 'ทำได้ทุกอย่าง รวมถึงเพิ่ม เปลี่ยนระดับ และลบผู้ดูแลทุกระดับ' },
+  admin:     { label: 'ผู้ดูแลระบบ',    u: 'info',    icon: 'settings', desc: 'จัดการข้อมูลทั้งหมด นำเข้าข้อมูล และจัดการผู้แก้ไข/ผู้ดูแลรายการ' },
+  editor:    { label: 'ผู้แก้ไขข้อมูล',  u: 'plan',    icon: 'edit',     desc: 'เพิ่มและแก้ไขรายการแข่งขันทุกรายการ แนบเอกสาร PDF (ลบรายการไม่ได้)' },
+  organizer: { label: 'ผู้ดูแลรายการ',  u: 'warning', icon: 'flag',     desc: 'แก้ไขเฉพาะรายการที่ได้รับมอบหมาย และแนบเอกสาร PDF ของรายการนั้น' },
+};
+const ROLE_ORDER = ['owner', 'admin', 'editor', 'organizer'];
+const PERMS = [
+  ['create', 'เพิ่มรายการแข่งขันใหม่', ['owner', 'admin', 'editor']],
+  ['editAll', 'แก้ไขทุกรายการ', ['owner', 'admin', 'editor']],
+  ['editAssigned', 'แก้ไขรายการที่ได้รับมอบหมาย', ['owner', 'admin', 'editor', 'organizer']],
+  ['docs', 'แนบ/อัปโหลดเอกสาร PDF', ['owner', 'admin', 'editor', 'organizer']],
+  ['delete', 'ลบรายการ และเปลี่ยนรหัสรายการ', ['owner', 'admin']],
+  ['import', 'นำเข้าข้อมูล และตั้งค่าเว็บไซต์', ['owner', 'admin']],
+  ['team', 'อนุมัติคำขอและจัดการผู้แก้ไข/ผู้ดูแลรายการ', ['owner', 'admin']],
+  ['owners', 'จัดการเจ้าของระบบและผู้ดูแลระบบ', ['owner']],
+];
+
+const session = {
+  ready: false, listening: false, user: null, profile: null, request: null, error: null,
+  unsubs: [], team: null, teamUnsub: null, teamError: null, pendingRender: false,
+};
+const role = () => (session.profile && session.profile.active ? session.profile.role : '');
+const can = (perm) => { const p = PERMS.find((x) => x[0] === perm); return !!p && p[2].includes(role()); };
+const canEditComp = (c) => can('editAll') || (role() === 'organizer' && session.profile.competitions.includes(c.id));
+const manageable = () => (role() === 'owner' ? ROLE_ORDER : role() === 'admin' ? ['editor', 'organizer'] : []);
+const canManage = (p) => !!session.user && p.uid !== session.user.uid && manageable().includes(p.role);
+const roleBadge = (r) => { const x = ROLES[r] || ROLES.editor; return `<span class="role-badge u-${x.u}">${icon(x.icon)}${esc(x.label)}</span>`; };
+const initial = (p) => esc(((p && (p.name || p.email)) || '?').trim().charAt(0).toUpperCase());
+const compName = (id) => { const c = state.list.find((x) => x.id === id); return c ? c.name : id; };
+const fmtWhen = (ms) => { if (!ms) return ''; const d = new Date(ms); return `${C.fmtDate(d)} ${C.fmtTime(d)}`; };
+
+/* ---------- สถานะการเข้าสู่ระบบ (เรียลไทม์) ---------- */
+
+function rerenderIfHere() {
+  if (!/^#\/admin/.test(location.hash)) return;
+  const a = document.activeElement;
+  // อย่าวาดหน้าใหม่ขณะผู้ใช้กำลังพิมพ์ — รอจนออกจากช่องกรอก
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && document.getElementById('view').contains(a)) {
+    session.pendingRender = true;
+    return;
   }
-  if (session.error) {
-    return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>เชื่อมต่อ Firebase ไม่ได้</strong><span>${esc(fb.authErrorText(session.error))}</span></div></div></section>`;
+  session.pendingRender = false;
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+document.addEventListener('focusout', () => {
+  if (session.pendingRender) setTimeout(rerenderIfHere, 50);
+});
+
+function stopTeam() {
+  if (typeof session.teamUnsub === 'function') session.teamUnsub();
+  session.teamUnsub = null;
+  session.team = null;
+}
+function ensureTeam() {
+  if (session.teamUnsub || !can('team')) return;
+  session.teamUnsub = 'starting';
+  fb.watchTeam((t) => { session.team = t; session.teamError = null; rerenderIfHere(); },
+    (err) => { session.teamError = err; rerenderIfHere(); })
+    .then((u) => { session.teamUnsub = u; })
+    .catch((err) => { session.teamUnsub = null; session.teamError = err; });
+}
+
+async function ensureAuthListener() {
+  if (session.listening) return;
+  session.listening = true;
+  try {
+    await fb.onAuth((user) => {
+      session.unsubs.forEach((u) => u());
+      session.unsubs = [];
+      stopTeam();
+      session.user = user;
+      session.profile = null;
+      session.request = null;
+      if (!user) { session.ready = true; rerenderIfHere(); return; }
+      session.ready = false;
+      let gotProfile = false, gotRequest = false;
+      const settle = () => {
+        if (!gotProfile || !gotRequest) return;
+        session.ready = true;
+        if (!can('team')) stopTeam();
+        rerenderIfHere();
+      };
+      fb.watchProfile(user.uid, (p) => { session.profile = p; gotProfile = true; settle(); }).then((u) => session.unsubs.push(u));
+      fb.watchMyRequest(user.uid, (r) => { session.request = r; gotRequest = true; settle(); }).then((u) => session.unsubs.push(u));
+      rerenderIfHere();
+    });
+  } catch (err) {
+    session.listening = false;
+    session.ready = true;
+    session.error = err;
+    rerenderIfHere();
   }
+}
+
+/* ---------- ส่วนต่าง ๆ ของหน้า ---------- */
+
+function loginCard() {
+  return `<section class="card" aria-labelledby="auth-t">
+    <div class="card-head"><h2 id="auth-t">${icon('lock')}เข้าสู่ระบบผู้ดูแล</h2>
+      <div class="seg" role="group" aria-label="โหมด">
+        <button type="button" data-mode="signin" aria-pressed="true">เข้าสู่ระบบ</button>
+        <button type="button" data-mode="signup" aria-pressed="false">สร้างบัญชีใหม่</button>
+      </div></div>
+    <form class="stack" data-login style="max-width:440px" novalidate>
+      <label class="field"><span>อีเมล</span><input type="email" name="email" autocomplete="username" required></label>
+      <label class="field"><span>รหัสผ่าน</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <label class="field" data-signup-only hidden><span>ยืนยันรหัสผ่าน</span><input type="password" name="confirm" autocomplete="new-password"></label>
+      <div class="row">
+        <button class="btn btn-primary" type="submit" data-submit>${icon('lock')}<span>เข้าสู่ระบบ</span></button>
+        <button class="btn btn-ghost btn-sm" type="button" data-reset-pw>ลืมรหัสผ่าน</button>
+      </div>
+      <div class="row" style="gap:12px"><span class="subtle small">หรือ</span>
+        <button class="btn" type="button" data-google>${icon('globe')}เข้าสู่ระบบด้วย Google</button></div>
+      <div data-auth-msg></div>
+    </form>
+    <p class="small subtle" style="margin-top:12px">ผู้ใช้ทั่วไปไม่ต้องเข้าสู่ระบบ · ครู/เจ้าหน้าที่ที่ต้องการช่วยดูแลข้อมูล สร้างบัญชีแล้วกด “ขอสิทธิ์ผู้ดูแล”</p>
+  </section>`;
+}
+
+function accountCard() {
   const u = session.user;
-  if (!u) {
-    return `<section class="card" aria-labelledby="auth-t">
-      <div class="card-head"><h2 id="auth-t">${icon('lock')}เข้าสู่ระบบผู้ดูแล</h2></div>
-      <form class="stack" data-login style="max-width:420px">
-        <label class="field"><span>อีเมล</span><input type="email" name="email" autocomplete="username" required></label>
-        <label class="field"><span>รหัสผ่าน</span><input type="password" name="password" autocomplete="current-password" required></label>
-        <div class="row">
-          <button class="btn btn-primary" type="submit">${icon('lock')}เข้าสู่ระบบ</button>
-          <button class="btn btn-ghost btn-sm" type="button" data-reset-pw>ลืมรหัสผ่าน</button>
-        </div>
-        <div class="row" style="gap:12px"><span class="subtle small">หรือ</span>
-          <button class="btn" type="button" data-google>${icon('globe')}เข้าสู่ระบบด้วย Google</button></div>
-        <div data-auth-msg></div>
-      </form>
-      <p class="small subtle" style="margin-top:12px">ผู้ใช้ทั่วไปไม่ต้องเข้าสู่ระบบ — ดูข้อมูลและรับการแจ้งเตือนได้ทันที</p>
+  const p = session.profile;
+  const r = role();
+  const perms = r ? `<details class="perm-details"><summary>${icon('check')}สิทธิ์ของคุณในระดับนี้</summary>
+      <ul class="perm-list">${PERMS.filter((x) => x[0] !== 'editAssigned' || r === 'organizer').map(([, label, roles]) => `<li class="${roles.includes(r) ? 'yes' : 'no'}">${icon(roles.includes(r) ? 'checkMark' : 'x')}${esc(label)}</li>`).join('')}</ul>
+      ${r === 'organizer' ? `<p class="small muted">รายการที่ได้รับมอบหมาย (${p.competitions.length}): ${p.competitions.length ? p.competitions.map((id) => esc(compName(id))).join(', ') : 'ยังไม่มี — ติดต่อผู้ดูแลระบบ'}</p>` : ''}
+    </details>` : '';
+  return `<section class="card account ${r ? `u-${ROLES[r].u}` : ''}" aria-labelledby="acc-t">
+    <div class="account-row">
+      <span class="avatar" aria-hidden="true">${initial(p || { email: u.email })}</span>
+      <div class="account-name"><strong id="acc-t">${esc((p && p.name) || u.displayName || u.email || 'ผู้ใช้')}</strong>
+        <small>${esc(u.email || '')}</small></div>
+      ${r ? roleBadge(r) : p && !p.active ? '<span class="role-badge u-overdue">' + icon('lock') + 'ถูกระงับ</span>' : '<span class="role-badge u-overdue">' + icon('users') + 'ผู้ใช้ทั่วไป</span>'}
+      <button class="btn btn-sm" type="button" data-signout>ออกจากระบบ</button>
+    </div>
+    ${perms}
+  </section>`;
+}
+
+function requestCard() {
+  const u = session.user;
+  const p = session.profile;
+  if (p && !p.active) {
+    return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('lock')}<div class="banner-body">
+      <strong>บัญชีผู้ดูแลนี้ถูกระงับชั่วคราว</strong><span class="muted">ติดต่อเจ้าของระบบหรือผู้ดูแลระบบเพื่อเปิดใช้งานอีกครั้ง</span></div></div></section>`;
+  }
+  const r = session.request;
+  if (r) {
+    return `<section class="card" aria-labelledby="req-t">
+      <div class="card-head"><h2 id="req-t">${icon('clock')}ส่งคำขอสิทธิ์ผู้ดูแลแล้ว</h2><span class="role-badge u-warning">${icon('hourglass')}รออนุมัติ</span></div>
+      <p class="muted">ชื่อ: <b>${esc(r.name || '-')}</b>${r.message ? ` · ข้อความ: “${esc(r.message)}”` : ''}</p>
+      <p class="small subtle" style="margin:6px 0 12px">เมื่อเจ้าของระบบหรือผู้ดูแลระบบอนุมัติ หน้านี้จะเปลี่ยนเป็นเครื่องมือจัดการข้อมูลให้อัตโนมัติ</p>
+      <button class="btn btn-sm btn-ghost btn-danger" type="button" data-cancel-req>${icon('x')}ยกเลิกคำขอ</button>
     </section>`;
   }
-  return `<section class="card" aria-labelledby="auth-t">
-    <div class="card-head"><h2 id="auth-t">${icon('users')}บัญชีผู้ใช้</h2>
-      <button class="btn btn-sm" type="button" data-signout>ออกจากระบบ</button></div>
-    <div class="split">
-      <div style="min-width:0"><strong>${esc(u.email || u.displayName || 'ผู้ใช้')}</strong>
-        <div class="small subtle">UID: <code>${esc(u.uid)}</code></div></div>
-      ${session.admin ? `<span class="badge tone-good">${icon('check')}ผู้ดูแล</span>` : `<span class="badge tone-warning">${icon('alert')}ยังไม่มีสิทธิ์แก้ไข</span>`}
-    </div>
-    ${session.admin ? '' : `<div class="banner" style="--tone:var(--warning);margin-top:14px">${icon('info')}
-      <div class="banner-body"><strong>เพิ่มบัญชีนี้เป็นผู้ดูแล</strong>
-      <span class="muted">Firebase Console → Firestore Database → Start collection ชื่อ <code>admins</code> → Document ID = <code>${esc(u.uid)}</code> → เพิ่มฟิลด์ใดก็ได้ (เช่น <code>email</code>) → Save แล้วกลับมาหน้านี้</span></div>
-      <button class="btn btn-sm" type="button" data-action="copy" data-text="${esc(u.uid)}">${icon('copy')}คัดลอก UID</button></div>`}
+  return `<section class="card" aria-labelledby="req-t">
+    <div class="card-head"><h2 id="req-t">${icon('users')}ขอสิทธิ์ผู้ดูแล</h2></div>
+    <p class="muted small" style="margin-bottom:12px">บัญชีนี้ยังไม่มีสิทธิ์แก้ไขข้อมูล ส่งคำขอให้เจ้าของระบบหรือผู้ดูแลระบบพิจารณากำหนดระดับสิทธิ์</p>
+    <form class="stack" data-request style="max-width:520px">
+      <label class="field"><span>ชื่อ–นามสกุล / ตำแหน่ง</span><input type="text" name="name" maxlength="100" required placeholder="เช่น ครูสมชาย ใจดี โรงเรียน…"></label>
+      <label class="field"><span>รายละเอียดคำขอ (ไม่บังคับ)</span><textarea name="message" maxlength="500" placeholder="เช่น ขอดูแลรายการ ศึกหุ่นยนต์ล้านนา 2026"></textarea></label>
+      <div class="row"><button class="btn btn-primary" type="submit">${icon('users')}ส่งคำขอสิทธิ์ผู้ดูแล</button></div>
+      <div data-req-msg></div>
+    </form>
+    <details style="margin-top:14px"><summary class="small muted">ช่องทางอื่น: ให้เจ้าของระบบเพิ่มด้วย UID</summary>
+      <p class="small" style="margin-top:8px">UID ของคุณ: <code>${esc(u.uid)}</code>
+        <button class="btn btn-sm btn-ghost" type="button" data-action="copy" data-text="${esc(u.uid)}">${icon('copy')}คัดลอก</button></p>
+    </details>
   </section>`;
+}
+
+function tabsNav(tab) {
+  const pending = session.team ? session.team.requests.length : 0;
+  const t = (key, label, extra = '') => `<a href="#/admin?tab=${key}" aria-pressed="${tab === key}">${label}${extra}</a>`;
+  return `<nav class="seg admin-tabs" aria-label="ส่วนจัดการ">
+    ${t('data', `${icon('list')} รายการแข่งขัน`)}
+    ${can('team') ? t('team', `${icon('users')} ผู้ดูแลระบบ`, pending ? `<span class="tab-count">${pending}</span>` : '') : ''}
+    ${t('io', `${icon('upload')} นำเข้า/สำรอง`)}
+  </nav>`;
 }
 
 function dataCard(now) {
   const d = state.data || { competitions: [] };
-  const comps = state.list;
-  const v = C.validate(d);
+  const comps = can('editAll') ? state.list : state.list.filter(canEditComp);
+  const v = C.validate({ competitions: comps });
   return `<section class="card" aria-labelledby="ls-t">
-    <div class="card-head"><h2 id="ls-t">${icon('list')}รายการแข่งขัน (${comps.length})</h2>
-      <button class="btn btn-primary btn-sm" type="button" data-add>${icon('plus')}เพิ่มรายการ</button></div>
+    <div class="card-head"><h2 id="ls-t">${icon('list')}${can('editAll') ? 'รายการแข่งขัน' : 'รายการที่คุณดูแล'} (${comps.length})</h2>
+      ${can('create') ? `<button class="btn btn-primary btn-sm" type="button" data-add>${icon('plus')}เพิ่มรายการ</button>` : ''}</div>
     <p class="small muted" style="margin:-6px 0 10px">บันทึกแล้วแสดงผลกับผู้ใช้ทุกคนทันที · ข้อมูลล่าสุด ${esc(d.updated ? C.fmtValue(d.updated) : '—')}${state.fromCache ? ' · <span class="dirty">ออฟไลน์ — การแก้ไขจะซิงก์เมื่อออนไลน์</span>' : ''}</p>
-    <label class="check" style="margin-bottom:10px"><input type="checkbox" data-sample ${d.sample ? 'checked' : ''}>ทำเครื่องหมายว่าเป็น “ข้อมูลตัวอย่าง” (แสดงป้ายเตือนบนแดชบอร์ด)</label>
+    ${can('import') ? `<label class="check" style="margin-bottom:10px"><input type="checkbox" data-sample ${d.sample ? 'checked' : ''}>ทำเครื่องหมายว่าเป็น “ข้อมูลตัวอย่าง” (แสดงป้ายเตือนบนแดชบอร์ด)</label>` : ''}
     ${v.errors.length ? `<div class="banner" style="--tone:var(--critical);margin-bottom:10px">${icon('alertCircle')}<div class="banner-body"><strong>พบข้อผิดพลาด ${v.errors.length} ข้อ</strong><ul class="errors">${v.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : ''}
     <div class="admin-list">${comps.length ? comps.map((c) => {
       const st = C.getStatus(c, now);
       return `<div class="admin-item">
-        <div style="min-width:0"><strong>${esc(c.name)}</strong><small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)}${C.docsOf(c).length ? ` · PDF ${C.docsOf(c).length}` : ''} · <code>${esc(c.id)}</code></small></div>
+        <div style="min-width:0"><strong>${esc(c.name)}</strong>
+          <small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)}${C.docsOf(c).length ? ` · PDF ${C.docsOf(c).length}` : ''} · <code>${esc(c.id)}</code></small>
+          ${c._by ? `<small class="edited-by">${icon('edit')}แก้ไขล่าสุดโดย ${esc(c._by)}${c._at ? ` · ${esc(fmtWhen(c._at))}` : ''}</small>` : ''}</div>
         <div class="acts">
-          <button class="icon-btn" type="button" data-edit="${esc(c.id)}" aria-label="แก้ไข ${esc(c.name)}">${icon('edit')}</button>
-          <button class="icon-btn" type="button" data-dup="${esc(c.id)}" aria-label="ทำสำเนา ${esc(c.name)}">${icon('copy')}</button>
-          <button class="icon-btn btn-danger" type="button" data-del="${esc(c.id)}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>
+          ${canEditComp(c) ? `<button class="icon-btn" type="button" data-edit="${esc(c.id)}" aria-label="แก้ไข ${esc(c.name)}">${icon('edit')}</button>` : ''}
+          ${can('create') ? `<button class="icon-btn" type="button" data-dup="${esc(c.id)}" aria-label="ทำสำเนา ${esc(c.name)}">${icon('copy')}</button>` : ''}
+          ${can('delete') ? `<button class="icon-btn btn-danger" type="button" data-del="${esc(c.id)}" aria-label="ลบ ${esc(c.name)}">${icon('trash')}</button>` : ''}
         </div></div>`;
-    }).join('') : empty('ฐานข้อมูลยังว่าง', 'เพิ่มรายการใหม่ หรือนำเข้าข้อมูลตัวอย่าง/ไฟล์ JSON ด้านล่าง', 'database')}</div>
+    }).join('') : role() === 'organizer'
+      ? empty('ยังไม่ได้รับมอบหมายรายการ', 'ติดต่อผู้ดูแลระบบเพื่อกำหนดรายการที่คุณดูแล', 'flag')
+      : empty('ฐานข้อมูลยังว่าง', can('import') ? 'เพิ่มรายการใหม่ หรือนำเข้าข้อมูลตัวอย่าง/ไฟล์ JSON ในแท็บ “นำเข้า/สำรอง”' : 'กด “เพิ่มรายการ” เพื่อเริ่มต้น', 'database')}</div>
     ${v.warnings.length ? `<details style="margin-top:10px"><summary class="small muted">คำเตือน ${v.warnings.length} ข้อ (ไม่บังคับแก้)</summary><ul class="warnings">${v.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
   </section>`;
 }
@@ -460,47 +582,212 @@ function transferCard(canWrite) {
         <button class="btn" type="button" data-import-sample>${icon('database')}นำเข้าข้อมูลตัวอย่าง</button>
       </div>` : ''}
       <div class="row"><button class="btn" type="button" data-export>${icon('download')}ดาวน์โหลดสำรองข้อมูล (JSON)</button></div>
-      <p class="small subtle">ไฟล์ JSON ใช้รูปแบบเดียวกับ <code>data/competitions.json</code> (ดูโครงสร้างใน <code>data/schema.json</code>)</p>
+      <p class="small subtle">ไฟล์ JSON ใช้รูปแบบเดียวกับ <code>data/competitions.json</code> (ดูโครงสร้างใน <code>data/schema.json</code>)${canWrite ? '' : ' · การนำเข้าข้อมูลทำได้เฉพาะเจ้าของระบบ/ผู้ดูแลระบบ'}</p>
     </div>
   </section>`;
 }
 
+// ตัวเลือกรายการแข่งขันที่มอบหมายให้ "ผู้ดูแลรายการ"
+function compPicker(selected = []) {
+  const sel = new Set(selected);
+  return `<div class="comp-picker" data-picker>
+    <input type="search" placeholder="ค้นหารายการ…" aria-label="ค้นหารายการแข่งขัน" data-picker-search>
+    <div class="cp-list">${state.list.map((c) => `<label class="check" data-name="${esc(c.name.toLowerCase())}">
+      <input type="checkbox" value="${esc(c.id)}" ${sel.has(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('') || '<p class="small subtle">ยังไม่มีรายการแข่งขัน</p>'}</div>
+    <p class="small subtle" data-picker-count>เลือกแล้ว ${sel.size} รายการ</p>
+  </div>`;
+}
+const roleOptions = (current, roles = manageable()) => roles.map((r) => `<option value="${r}" ${r === current ? 'selected' : ''}>${esc(ROLES[r].label)}</option>`).join('');
+
+function teamPanel() {
+  if (session.teamError) {
+    return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>โหลดรายชื่อผู้ดูแลไม่ได้</strong><span>${esc(fb.authErrorText(session.teamError))} — ตรวจว่าได้ Publish firestore.rules รุ่นล่าสุดแล้ว</span></div></div></section>`;
+  }
+  if (!session.team) return `<section class="card"><div class="empty">${icon('refresh', 'spin')}<strong>กำลังโหลดรายชื่อผู้ดูแล…</strong></div></section>`;
+  const { staff, requests } = session.team;
+  const me = session.user.uid;
+  const sorted = staff.slice().sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || (a.name || a.email).localeCompare(b.name || b.email, 'th'));
+  const reqHtml = requests.length ? `<section class="card u-warning req-card" aria-labelledby="rq-t">
+      <div class="card-head"><h2 id="rq-t">${icon('bell')}คำขอสิทธิ์ที่รออนุมัติ (${requests.length})</h2></div>
+      <div class="stack">${requests.map((r) => `<div class="req-item" data-req="${esc(r.uid)}" data-email="${esc(r.email)}" data-name="${esc(r.name)}">
+        <div class="req-who"><span class="avatar" aria-hidden="true">${initial(r)}</span>
+          <div><strong>${esc(r.name || r.email)}</strong><small>${esc(r.email)}${r.requestedAt ? ` · ขอเมื่อ ${esc(fmtWhen(r.requestedAt))}` : ''}</small>
+          ${r.message ? `<p class="req-msg">“${esc(r.message)}”</p>` : ''}</div></div>
+        <div class="req-controls">
+          <label class="field"><span>ระดับสิทธิ์</span><select data-req-role>${roleOptions(manageable().includes('editor') ? 'editor' : manageable()[0])}</select></label>
+          <div data-req-picker hidden>${compPicker([])}</div>
+          <div class="row"><button class="btn btn-primary btn-sm" type="button" data-approve>${icon('check')}อนุมัติ</button>
+            <button class="btn btn-sm btn-ghost btn-danger" type="button" data-reject>${icon('x')}ปฏิเสธ</button></div>
+        </div>
+      </div>`).join('')}</div>
+    </section>` : '';
+  const staffHtml = `<section class="card" aria-labelledby="st-t">
+    <div class="card-head"><h2 id="st-t">${icon('users')}ผู้ดูแลทั้งหมด (${staff.length})</h2></div>
+    <div class="staff-list">${sorted.map((p) => `<div class="staff-item ${p.active ? '' : 'is-off'}">
+      <span class="avatar u-${ROLES[p.role] ? ROLES[p.role].u : 'info'}" aria-hidden="true">${initial(p)}</span>
+      <div class="staff-main">
+        <strong>${esc(p.name || p.email || p.uid)}${p.uid === me ? ' <span class="you">(คุณ)</span>' : ''}</strong>
+        <small>${esc(p.email || '')}${p.active ? '' : ' · <b class="off">ระงับการใช้งาน</b>'}</small>
+        <small>${p.role === 'organizer' ? `ดูแล ${p.competitions.length} รายการ${p.competitions.length ? `: ${p.competitions.slice(0, 3).map((id) => esc(compName(id))).join(', ')}${p.competitions.length > 3 ? ' …' : ''}` : ''}` : esc(ROLES[p.role] ? ROLES[p.role].desc : '')}</small>
+      </div>
+      ${roleBadge(p.role)}
+      <div class="acts">${canManage(p)
+        ? `<button class="icon-btn" type="button" data-staff-edit="${esc(p.uid)}" aria-label="แก้ไขสิทธิ์ ${esc(p.email)}">${icon('edit')}</button>
+           <button class="icon-btn btn-danger" type="button" data-staff-del="${esc(p.uid)}" aria-label="ลบ ${esc(p.email)} ออกจากผู้ดูแล">${icon('trash')}</button>`
+        : `<span class="small subtle" title="${p.uid === me ? 'ไม่สามารถแก้ไขสิทธิ์ของตัวเองได้' : 'ต้องเป็นเจ้าของระบบจึงจัดการระดับนี้ได้'}">${icon('lock')}</span>`}</div>
+    </div>`).join('')}</div>
+  </section>`;
+  const addHtml = `<section class="card" aria-labelledby="add-t">
+    <details><summary class="card-head" style="margin:0;cursor:pointer"><h2 id="add-t">${icon('plus')}เพิ่มผู้ดูแลด้วย UID</h2></summary>
+      <form class="stack" data-add-staff style="margin-top:14px">
+        <p class="small muted">ใช้เมื่อผู้ใช้ไม่ได้ส่งคำขอผ่านแอป — ให้ผู้ใช้เข้าสู่ระบบหนึ่งครั้งแล้วส่ง UID ที่แสดงในหน้านี้มาให้</p>
+        <div class="form-grid">
+          <label class="field"><span>UID <span class="req">*</span></span><input type="text" name="uid" required autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>อีเมล</span><input type="email" name="email" autocomplete="off"></label>
+          <label class="field"><span>ชื่อ</span><input type="text" name="name" autocomplete="off"></label>
+          <label class="field"><span>ระดับสิทธิ์</span><select name="role" data-role-select>${roleOptions('editor')}</select></label>
+        </div>
+        <div data-role-picker hidden>${compPicker([])}</div>
+        <div class="row"><button class="btn btn-primary" type="submit">${icon('plus')}เพิ่มผู้ดูแล</button></div>
+      </form>
+    </details>
+  </section>`;
+  const matrix = `<section class="card" aria-labelledby="mx-t">
+    <div class="card-head"><h2 id="mx-t">${icon('layers')}ระดับสิทธิ์ผู้ดูแล</h2></div>
+    <div class="role-cards">${ROLE_ORDER.map((r) => `<div class="role-card u-${ROLES[r].u}">${roleBadge(r)}<p>${esc(ROLES[r].desc)}</p></div>`).join('')}</div>
+    <div class="table-wrap"><table class="data role-matrix"><thead><tr><th>สิทธิ์</th>${ROLE_ORDER.map((r) => `<th class="num">${esc(ROLES[r].label)}</th>`).join('')}</tr></thead>
+      <tbody>${PERMS.map(([, label, roles]) => `<tr><td>${esc(label)}</td>${ROLE_ORDER.map((r) => `<td class="num">${roles.includes(r) ? `<span class="yes">${icon('checkMark')}</span>` : '<span class="no">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  </section>`;
+  return reqHtml + staffHtml + addHtml + matrix;
+}
+
+function openStaffEditor(p) {
+  const dlg = document.createElement('dialog');
+  dlg.setAttribute('aria-label', 'แก้ไขสิทธิ์ผู้ดูแล');
+  dlg.innerHTML = `<form method="dialog" novalidate>
+    <div class="dialog-head"><h2>แก้ไขสิทธิ์ผู้ดูแล</h2><button type="button" class="icon-btn" data-close aria-label="ปิด">${icon('x')}</button></div>
+    <div class="dialog-body">
+      <div class="form-grid">
+        <label class="field"><span>ชื่อ</span><input type="text" name="name" value="${esc(p.name)}"></label>
+        <label class="field"><span>อีเมล</span><input type="email" name="email" value="${esc(p.email)}"></label>
+        <label class="field"><span>ระดับสิทธิ์</span><select name="role" data-role-select>${roleOptions(p.role)}</select></label>
+        <label class="switch" style="border:0;padding-top:24px"><div><strong>เปิดใช้งาน</strong><small>ปิดเพื่อระงับสิทธิ์ชั่วคราว</small></div>
+          <input type="checkbox" name="active" ${p.active ? 'checked' : ''}></label>
+      </div>
+      <div data-role-picker ${p.role === 'organizer' ? '' : 'hidden'}><p class="field" style="margin-bottom:6px"><span>รายการที่มอบหมายให้ดูแล</span></p>${compPicker(p.competitions)}</div>
+      <p class="small subtle">UID: <code>${esc(p.uid)}</code></p>
+      <div data-errors></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn" data-close>ยกเลิก</button>
+      <button type="submit" class="btn btn-primary">${icon('checkMark')}บันทึก</button></div>
+  </form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  const close = () => { dlg.close(); dlg.remove(); };
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dlg.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
+  bindPickers(dlg);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const data = {
+      email: String(f.get('email') || '').trim(), name: String(f.get('name') || '').trim(),
+      role: String(f.get('role')), active: !!f.get('active'), addedBy: p.addedBy,
+      competitions: [...form.querySelectorAll('[data-picker] input[type=checkbox]:checked')].map((i) => i.value),
+    };
+    try {
+      await fb.saveStaff(p.uid, data);
+      close();
+      toast('บันทึกสิทธิ์ผู้ดูแลแล้ว', { tone: 'success' });
+    } catch (err) {
+      form.querySelector('[data-errors]').innerHTML = `<div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>บันทึกไม่สำเร็จ</strong><span>${esc(fb.authErrorText(err))}</span></div></div>`;
+    }
+  });
+  dlg.showModal();
+}
+
+// ตัวเลือกรายการ: ค้นหา/นับจำนวน · แสดงเมื่อเลือกระดับ "ผู้ดูแลรายการ"
+function bindPickers(root) {
+  root.addEventListener('input', (e) => {
+    const s = e.target.closest('[data-picker-search]');
+    if (!s) return;
+    const q = s.value.trim().toLowerCase();
+    s.closest('[data-picker]').querySelectorAll('.cp-list label').forEach((l) => { l.hidden = !!q && !l.dataset.name.includes(q); });
+  });
+  root.addEventListener('change', (e) => {
+    const box = e.target.closest('[data-picker]');
+    if (box && e.target.type === 'checkbox') box.querySelector('[data-picker-count]').textContent = `เลือกแล้ว ${box.querySelectorAll('input[type=checkbox]:checked').length} รายการ`;
+    const sel = e.target.closest('[data-role-select], [data-req-role]');
+    if (sel) {
+      const scope = sel.closest('form, [data-req]') || root;
+      const picker = scope.querySelector('[data-role-picker], [data-req-picker]');
+      if (picker) picker.hidden = sel.value !== 'organizer';
+    }
+  });
+}
+
 /* ---------- หน้าหลัก ---------- */
 
-export function renderAdmin(el) {
+export function renderAdmin(el, params) {
   const now = new Date();
   const configured = SOURCE === 'firebase';
   if (configured) ensureAuthListener();
-  const canWrite = configured && session.admin;
+  if (configured && session.ready && can('team')) ensureTeam();
+  const staff = !!role();
+  const tabs = ['data', 'io', ...(can('team') ? ['team'] : [])];
+  const tab = tabs.includes(params && params.get('tab')) ? params.get('tab') : 'data';
 
-  el.innerHTML = `<div class="page" style="max-width:980px">
+  let body;
+  if (!configured) body = setupCard() + transferCard(false);
+  else if (session.error) body = `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>เชื่อมต่อ Firebase ไม่ได้</strong><span>${esc(fb.authErrorText(session.error))}</span></div></div></section>`;
+  else if (!session.ready) body = `<section class="card"><div class="empty">${icon('refresh', 'spin')}<strong>กำลังเชื่อมต่อ Firebase…</strong></div></section>`;
+  else if (!session.user) body = loginCard();
+  else if (!staff) body = accountCard() + requestCard();
+  else body = accountCard() + tabsNav(tab) + (tab === 'team' ? teamPanel() : tab === 'io' ? transferCard(can('import')) : dataCard(now));
+
+  el.innerHTML = `<div class="page admin-page" style="max-width:1040px">
     <header class="page-head"><div><p class="eyebrow">สำหรับผู้ดูแลข้อมูล</p><h1 tabindex="-1">จัดการข้อมูล</h1></div>
       ${configured ? `<span class="badge tone-good">${icon('database')}Firebase · ${esc(fb.projectId)}</span>` : ''}</header>
-    ${configured ? authCard() : setupCard()}
-    ${canWrite ? dataCard(now) : ''}
-    ${transferCard(canWrite)}
+    ${body}
   </div>`;
 
-  const exportData = () => {
+  // ----- สำรองข้อมูล -----
+  const exp = el.querySelector('[data-export]');
+  if (exp) exp.addEventListener('click', () => {
     const d = state.data || { competitions: [] };
     const { _source, ...rest } = d;
     const out = clean({ $schema: './schema.json', ...rest, competitions: d.competitions.map((c) => C.stripInternal(c)) });
     out.competitions = out.competitions || [];
     download(`robocal-backup-${C.dateKey(now)}.json`, `${JSON.stringify(out, null, 2)}\n`, 'application/json');
-  };
-  el.querySelector('[data-export]').addEventListener('click', exportData);
+  });
 
-  // ----- เข้าสู่ระบบ -----
+  // ----- เข้าสู่ระบบ / สร้างบัญชี -----
   const login = el.querySelector('[data-login]');
   if (login) {
+    let mode = 'signin';
     const msg = login.querySelector('[data-auth-msg]');
     const showErr = (err) => { msg.innerHTML = `<p class="small" style="color:var(--critical)">${esc(fb.authErrorText(err))}</p>`; };
+    el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+      mode = b.dataset.mode;
+      el.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      login.querySelector('[data-signup-only]').hidden = mode !== 'signup';
+      login.querySelector('[data-submit] span').textContent = mode === 'signup' ? 'สร้างบัญชี' : 'เข้าสู่ระบบ';
+      login.querySelector('[name=password]').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+      login.querySelector('[data-reset-pw]').hidden = mode === 'signup';
+      msg.innerHTML = '';
+    }));
     login.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = new FormData(login);
-      const btn = login.querySelector('[type="submit"]');
+      const email = String(f.get('email') || '').trim();
+      const password = String(f.get('password') || '');
+      if (mode === 'signup' && password !== String(f.get('confirm') || '')) { msg.innerHTML = '<p class="small" style="color:var(--critical)">รหัสผ่านทั้งสองช่องไม่ตรงกัน</p>'; return; }
+      const btn = login.querySelector('[data-submit]');
       btn.disabled = true;
-      try { await fb.signInEmail(String(f.get('email')).trim(), String(f.get('password'))); } catch (err) { showErr(err); btn.disabled = false; }
+      try {
+        if (mode === 'signup') await fb.signUpEmail(email, password);
+        else await fb.signInEmail(email, password);
+      } catch (err) { showErr(err); btn.disabled = false; }
     });
     login.querySelector('[data-google]').addEventListener('click', async () => {
       try { await fb.signInGoogle(); } catch (err) { showErr(err); }
@@ -514,21 +801,89 @@ export function renderAdmin(el) {
   const signout = el.querySelector('[data-signout]');
   if (signout) signout.addEventListener('click', () => fb.signOutUser());
 
-  if (!canWrite) return;
+  // ----- ขอสิทธิ์ผู้ดูแล -----
+  const reqForm = el.querySelector('[data-request]');
+  if (reqForm) reqForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(reqForm);
+    const name = String(f.get('name') || '').trim();
+    if (!name) { reqForm.querySelector('[data-req-msg]').innerHTML = '<p class="small" style="color:var(--critical)">กรุณากรอกชื่อ</p>'; return; }
+    try {
+      await fb.requestAccess({ name, message: String(f.get('message') || '').trim() });
+      toast('ส่งคำขอแล้ว — รอการอนุมัติ', { tone: 'success' });
+    } catch (err) { reqForm.querySelector('[data-req-msg]').innerHTML = `<p class="small" style="color:var(--critical)">${esc(fb.authErrorText(err))}</p>`; }
+  });
+  const cancelReq = el.querySelector('[data-cancel-req]');
+  if (cancelReq) cancelReq.addEventListener('click', () => fb.cancelRequest().catch((err) => toast(fb.authErrorText(err), { tone: 'error' })));
 
-  // ----- แก้ไขข้อมูล -----
+  if (!staff) return;
   const fail = (err) => toast(fb.authErrorText(err), { tone: 'error', duration: 8000 });
-  el.querySelector('[data-add]').addEventListener('click', () => openEditor({}, true, (obj) => fb.saveCompetition(obj)));
-  el.querySelector('[data-sample]').addEventListener('change', (e) => {
+
+  // ----- จัดการผู้ดูแล -----
+  if (tab === 'team') {
+    bindPickers(el);
+    el.addEventListener('click', async (e) => {
+      const item = e.target.closest('[data-req]');
+      if (item && e.target.closest('[data-approve]')) {
+        const r = item.querySelector('[data-req-role]').value;
+        const comps = [...item.querySelectorAll('[data-picker] input:checked')].map((i) => i.value);
+        if (r === 'organizer' && !comps.length && !confirm('ยังไม่ได้เลือกรายการที่มอบหมาย อนุมัติต่อหรือไม่?')) return;
+        try {
+          await fb.approveRequest(item.dataset.req, { email: item.dataset.email, name: item.dataset.name, role: r, competitions: comps, active: true });
+          toast(`อนุมัติ ${item.dataset.email} เป็น “${ROLES[r].label}” แล้ว`, { tone: 'success' });
+        } catch (err) { fail(err); }
+      }
+      if (item && e.target.closest('[data-reject]')) {
+        if (!confirm(`ปฏิเสธคำขอของ ${item.dataset.email}?`)) return;
+        try { await fb.rejectRequest(item.dataset.req); toast('ปฏิเสธคำขอแล้ว'); } catch (err) { fail(err); }
+      }
+      const ed = e.target.closest('[data-staff-edit]');
+      if (ed) {
+        const p = session.team && session.team.staff.find((x) => x.uid === ed.dataset.staffEdit);
+        if (p) openStaffEditor(p);
+      }
+      const del = e.target.closest('[data-staff-del]');
+      if (del) {
+        const p = session.team && session.team.staff.find((x) => x.uid === del.dataset.staffDel);
+        if (!p || !confirm(`ลบ ${p.name || p.email} ออกจากผู้ดูแล? (บัญชีผู้ใช้ยังอยู่ แต่จะไม่มีสิทธิ์แก้ไขข้อมูล)`)) return;
+        try { await fb.removeStaff(p.uid); toast('ลบออกจากผู้ดูแลแล้ว'); } catch (err) { fail(err); }
+      }
+    });
+    const addForm = el.querySelector('[data-add-staff]');
+    if (addForm) addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(addForm);
+      const uid = String(f.get('uid') || '').trim();
+      if (!uid || uid.includes('/')) { toast('กรุณากรอก UID ให้ถูกต้อง', { tone: 'error' }); return; }
+      if (session.team && session.team.staff.some((x) => x.uid === uid)) { toast('UID นี้เป็นผู้ดูแลอยู่แล้ว', { tone: 'error' }); return; }
+      try {
+        await fb.saveStaff(uid, {
+          email: String(f.get('email') || '').trim(), name: String(f.get('name') || '').trim(), role: String(f.get('role')), active: true,
+          competitions: [...addForm.querySelectorAll('[data-picker] input:checked')].map((i) => i.value),
+          addedBy: session.user.email || session.user.uid,
+        });
+        toast('เพิ่มผู้ดูแลแล้ว', { tone: 'success' });
+        addForm.reset();
+      } catch (err) { fail(err); }
+    });
+    return;
+  }
+
+  // ----- แก้ไขข้อมูลการแข่งขัน -----
+  const add = el.querySelector('[data-add]');
+  if (add) add.addEventListener('click', () => openEditor({}, true, (obj) => fb.saveCompetition(obj)));
+  const sample = el.querySelector('[data-sample]');
+  if (sample) sample.addEventListener('change', (e) => {
     fb.saveMeta({ sample: e.target.checked }).then(() => toast('บันทึกแล้ว', { tone: 'success' }), fail);
   });
-  el.querySelector('.admin-list').addEventListener('click', async (e) => {
+  const listEl = el.querySelector('.admin-list');
+  if (listEl) listEl.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     const find = (id) => state.list.find((c) => c.id === id);
     if (b.dataset.edit) {
       const c = clone(find(b.dataset.edit));
-      openEditor(c, false, (obj) => fb.saveCompetition(obj, c.id));
+      openEditor(c, false, (obj) => fb.saveCompetition(obj, c.id), { lockId: !can('delete') });
     }
     if (b.dataset.dup) {
       const copy = clone(find(b.dataset.dup));
@@ -548,6 +903,7 @@ export function renderAdmin(el) {
   });
 
   // ----- นำเข้า -----
+  if (!can('import')) return;
   const doImport = async (data, label) => {
     const res = C.validate(data);
     if (res.errors.length) throw new Error(`ข้อมูลมีข้อผิดพลาด ${res.errors.length} ข้อ: ${res.errors[0]}`);
@@ -556,13 +912,15 @@ export function renderAdmin(el) {
     const n = await fb.importData(data, { replace, existingIds: state.list.map((c) => c.id) });
     toast(`นำเข้า ${n} รายการแล้ว`, { tone: 'success' });
   };
-  el.querySelector('[data-import]').addEventListener('change', async (e) => {
+  const imp = el.querySelector('[data-import]');
+  if (imp) imp.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
     try { await doImport(JSON.parse(await file.text()), 'ไฟล์'); } catch (err) { fail(err); }
   });
-  el.querySelector('[data-import-sample]').addEventListener('click', async () => {
+  const impSample = el.querySelector('[data-import-sample]');
+  if (impSample) impSample.addEventListener('click', async () => {
     try {
       const data = await (await fetch('data/competitions.json', { cache: 'no-cache' })).json();
       await doImport(data, 'ข้อมูลตัวอย่าง');

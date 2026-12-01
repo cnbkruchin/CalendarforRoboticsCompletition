@@ -1,7 +1,7 @@
 /* RoboCal Service Worker — ทำงานออฟไลน์ + ตรวจกำหนดการและแจ้งเตือนในเบื้องหลัง */
 importScripts('./js/core.js');
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const SHELL_CACHE = `robocal-shell-${VERSION}`;
 const DATA_CACHE = 'robocal-data';
 const RUNTIME_CACHE = 'robocal-runtime';
