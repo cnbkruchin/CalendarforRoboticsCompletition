@@ -25,7 +25,9 @@ service cloud.firestore {
         && request.resource.data.name.size() <= 300
         && request.resource.data.event is map
         && request.resource.data.event.start is string
-        && (!('categories' in request.resource.data) || request.resource.data.categories is list);
+        && (!('categories' in request.resource.data) || request.resource.data.categories is list)
+        && (!('documents' in request.resource.data)
+            || (request.resource.data.documents is list && request.resource.data.documents.size() <= 30));
     }
 
     // ข้อมูลรวมของเว็บไซต์ (meta/site: title, sample, updated)

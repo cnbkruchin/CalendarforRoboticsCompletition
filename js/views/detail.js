@@ -1,7 +1,7 @@
 // หน้ารายละเอียดรายการแข่งขัน
 import { byId } from '../state.js';
 import { icon } from '../icons.js';
-import { esc, empty, statusBadge, tentativeBadge, followBtn, levelLabel, catType, siteUrl, KIND_LABEL } from '../ui.js';
+import { esc, empty, statusBadge, tentativeBadge, followBtn, levelLabel, catType, siteUrl, KIND_LABEL, docsList, docQuickButtons, categoryDocLinks } from '../ui.js';
 
 const C = self.RoboCore;
 
@@ -91,6 +91,7 @@ export function renderDetail(el, params, id) {
         ${regUrl && ['open', 'closing'].includes(st.key) ? `<a class="btn btn-primary" href="${esc(regUrl)}" target="_blank" rel="noopener">${icon('edit')}สมัครแข่งขัน</a>` : ''}
         <button class="btn ${regUrl && ['open', 'closing'].includes(st.key) ? '' : 'btn-primary'}" type="button" data-action="ics" data-id="${esc(c.id)}">${icon('calendarPlus')}เพิ่มลงปฏิทิน (iPhone/อื่น ๆ)</button>
         ${gcal ? `<a class="btn" href="${esc(gcal)}" target="_blank" rel="noopener">${icon('calendar')}Google Calendar</a>` : ''}
+        ${docQuickButtons(c)}
         <button class="btn" type="button" data-action="share" data-id="${esc(c.id)}">${icon('share')}แชร์</button>
         ${c.website ? `<a class="btn" href="${esc(c.website)}" target="_blank" rel="noopener">${icon('external')}เว็บไซต์</a>` : ''}
       </div>
@@ -103,6 +104,11 @@ export function renderDetail(el, params, id) {
           <div class="stack" style="gap:18px">${countdown(c, now)}${steps(c, now)}</div>
         </section>
 
+        <section class="card" id="docs" aria-labelledby="docs-t" tabindex="-1">
+          <div class="card-head"><h2 id="docs-t">${icon('paperclip')}เอกสารการแข่งขัน (${C.docsOf(c).length})</h2></div>
+          ${C.docsOf(c).length ? docsList(c) : `<p class="muted small">ผู้จัดยังไม่ได้แนบเอกสารกติกา สนามแข่งขัน หรือกำหนดการ${c.website ? ' — ดูเพิ่มเติมได้ที่เว็บไซต์ของผู้จัด' : ''}</p>`}
+        </section>
+
         <section class="card" aria-labelledby="cat-t">
           <div class="card-head"><h2 id="cat-t">${icon('tag')}ประเภทการแข่งขัน (${(c.categories || []).length})</h2></div>
           ${(c.categories || []).length ? `<div class="table-wrap"><table class="data cat-table">
@@ -110,7 +116,7 @@ export function renderDetail(el, params, id) {
             <tbody>${c.categories.map((cat) => {
               const ct = catType(cat.type);
               return `<tr>
-                <td><span class="cat-name"><i class="dot c-${ct.slot}" aria-hidden="true"></i><span>${esc(cat.name)}<br><span class="small subtle">${esc(ct.label)}</span></span></span>${cat.note ? `<div class="small muted">${esc(cat.note)}</div>` : ''}</td>
+                <td><span class="cat-name"><i class="dot c-${ct.slot}" aria-hidden="true"></i><span>${esc(cat.name)}<br><span class="small subtle">${esc(ct.label)}</span></span></span>${cat.note ? `<div class="small muted">${esc(cat.note)}</div>` : ''}${categoryDocLinks(c, cat.name)}</td>
                 <td>${esc(cat.level || '—')}</td>
                 <td class="nowrap">${esc(cat.teamSize || '—')}</td>
                 <td class="nowrap">${esc(cat.fee || '—')}</td>

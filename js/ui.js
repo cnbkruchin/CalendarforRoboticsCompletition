@@ -110,7 +110,7 @@ export function compCard(c, now = new Date()) {
     </div>
     ${['soon', 'open', 'closing', 'closed'].includes(st.key) ? regMeter(c, st, now) : ''}
     ${catChips(c)}
-    <div class="comp-foot">${statusBadge(st)}${tentativeBadge(c)}</div>
+    <div class="comp-foot">${statusBadge(st)}${tentativeBadge(c)}${docsChip(c)}</div>
   </article>`;
 }
 
@@ -192,4 +192,69 @@ export function bindTooltips(root = document) {
   root.addEventListener('focusin', (e) => { const el = e.target.closest('[data-tip]'); if (el) showFor(el); });
   root.addEventListener('focusout', hide);
   window.addEventListener('scroll', hide, { passive: true });
+}
+
+/* ---------- เอกสารแนบ (PDF) ---------- */
+
+export const DOC_ICON = { rules: 'book', field: 'map', schedule: 'calendarClock', other: 'fileText' };
+const docType = (d) => (C.DOC_TYPES[d.type] ? d.type : 'other');
+export const docHref = (d) => C.docUrl(d.url, siteUrl());
+
+function docSource(d) {
+  const url = docHref(d);
+  if (/drive\.google\.com|docs\.google\.com/.test(url)) return 'Google Drive';
+  if (/firebasestorage|storage\.googleapis/.test(url)) return '';
+  try {
+    const host = new URL(url).hostname;
+    return host === location.hostname ? '' : host.replace(/^www\./, '');
+  } catch (e) { return ''; }
+}
+
+// ชิปบนการ์ดรายการ: จำนวนเอกสารแนบ
+export function docsChip(c) {
+  const n = C.docsOf(c).length;
+  return n ? `<span class="chip" title="มีเอกสาร PDF แนบ ${n} ไฟล์">${icon('paperclip')}เอกสาร ${n}</span>` : '';
+}
+
+export function docItem(d) {
+  const t = C.DOC_TYPES[docType(d)];
+  const meta = [d.category ? `ประเภท ${d.category}` : 'ทั้งรายการ', C.fmtBytes(d.size), docSource(d)].filter(Boolean).join(' · ');
+  return `<li><a class="doc-item" href="${esc(docHref(d))}" target="_blank" rel="noopener"
+      aria-label="เปิด ${esc(d.title || t.label)} (PDF เปิดในแท็บใหม่)">
+    <span class="doc-badge" aria-hidden="true">PDF</span>
+    <span class="doc-text"><strong>${esc(d.title || t.label)}</strong><span>${esc(meta)}</span></span>
+    <span class="doc-open" aria-hidden="true">${icon('external')}</span>
+  </a></li>`;
+}
+
+// เอกสารทั้งหมดของรายการ แบ่งกลุ่มตามประเภท (กติกา · สนามแข่งขัน · กำหนดการ · อื่น ๆ)
+export function docsList(c) {
+  const docs = C.docsOf(c);
+  if (!docs.length) return '';
+  return `<div class="doc-groups">${C.DOC_ORDER.map((type) => {
+    const items = docs.filter((d) => docType(d) === type);
+    if (!items.length) return '';
+    return `<div class="doc-group"><h3>${icon(DOC_ICON[type])}${esc(C.DOC_TYPES[type].label)}</h3>
+      <ul class="doc-list">${items.map(docItem).join('')}</ul></div>`;
+  }).join('')}</div>`;
+}
+
+// ปุ่มลัดในหน้ารายละเอียด: เปิด PDF ได้ทันทีถ้ามีไฟล์เดียว ถ้ามีหลายไฟล์ให้เลื่อนไปที่ส่วนเอกสาร
+export function docQuickButtons(c) {
+  const docs = C.docsOf(c);
+  return C.DOC_ORDER.filter((t) => t !== 'other').map((type) => {
+    const items = docs.filter((d) => docType(d) === type);
+    if (!items.length) return '';
+    const label = C.DOC_TYPES[type].short;
+    return items.length === 1
+      ? `<a class="btn" href="${esc(docHref(items[0]))}" target="_blank" rel="noopener">${icon(DOC_ICON[type])}${esc(label)} (PDF)</a>`
+      : `<button class="btn" type="button" data-action="scroll-docs">${icon(DOC_ICON[type])}${esc(label)} (${items.length})</button>`;
+  }).join('');
+}
+
+// ลิงก์เอกสารเฉพาะประเภทการแข่งขัน (แสดงในตารางประเภทการแข่งขัน)
+export function categoryDocLinks(c, categoryName) {
+  const docs = C.docsOf(c).filter((d) => d.category === categoryName);
+  if (!docs.length) return '';
+  return `<div class="cat-docs">${docs.map((d) => `<a href="${esc(docHref(d))}" target="_blank" rel="noopener">${icon(DOC_ICON[docType(d)])}${esc(C.DOC_TYPES[docType(d)].short)}</a>`).join('')}</div>`;
 }

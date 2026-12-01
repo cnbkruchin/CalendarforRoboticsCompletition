@@ -17,10 +17,10 @@
 | **ภาพรวม (Dashboard)** | กำหนดปิดรับสมัครที่ใกล้ที่สุดพร้อมนับถอยหลัง · ตัวเลขสรุป (เปิดรับสมัคร / ใกล้ปิดรับ / แข่งเดือนนี้ / รอเปิดรับ) · รายการที่ต้องดำเนินการ · กำหนดการ 30 วันข้างหน้า · กราฟรายเดือน · กราฟประเภทการแข่งขัน |
 | **ปฏิทิน** | มุมมองรายเดือน (ปัดซ้าย/ขวาบนมือถือ) วันแข่ง ● / ปิดรับสมัคร ▲ / เปิดรับสมัคร ◆ · ส่งออก .ics |
 | **รายการ** | ค้นหา + กรองตามสถานะ ประเภท เดือน ภูมิภาค ระดับ และ “ที่ติดตาม” |
-| **รายละเอียด** | ไทม์ไลน์ เปิดรับ → ปิดรับ → วันแข่ง · ตารางประเภทการแข่งขัน · แผนที่ · เพิ่มลงปฏิทิน / แชร์ |
+| **รายละเอียด** | ไทม์ไลน์ เปิดรับ → ปิดรับ → วันแข่ง · **เอกสาร PDF: กติกา · สนามแข่งขัน · กำหนดการ** · ตารางประเภทการแข่งขัน · แผนที่ · เพิ่มลงปฏิทิน / แชร์ |
 | **แจ้งเตือน** | ด่วน · ใกล้ถึงกำหนด · เลยกำหนดรับสมัคร · ตัวเลขบนไอคอนแอป |
 | **ตั้งค่า** | เปิด/ปิดการแจ้งเตือน · แจ้งล่วงหน้า 14/7/3/1 วัน/ในวันนั้น · เฉพาะที่ติดตาม · ธีม · สมัครรับปฏิทิน |
-| **จัดการข้อมูล** | ผู้ดูแลเข้าสู่ระบบ (อีเมล/รหัสผ่าน หรือ Google) → เพิ่ม/แก้ไข/ทำสำเนา/ลบ · นำเข้า/สำรอง JSON |
+| **จัดการข้อมูล** | ผู้ดูแลเข้าสู่ระบบ (อีเมล/รหัสผ่าน หรือ Google) → เพิ่ม/แก้ไข/ทำสำเนา/ลบ · แนบ/อัปโหลด PDF · นำเข้า/สำรอง JSON |
 
 ภาษาไทย ปี พ.ศ. · โหมดมืด · ใช้งานออฟไลน์ · รองรับโปรแกรมอ่านหน้าจอ · สีประเภทการแข่งขันผ่านการตรวจสำหรับผู้มีภาวะตาบอดสี
 
@@ -120,6 +120,37 @@ npx firebase-tools deploy --only hosting,firestore:rules
 
 ---
 
+## เอกสาร PDF (กติกา · สนามแข่งขัน · กำหนดการ)
+
+แต่ละรายการแนบ PDF ได้ไม่เกิน 30 ไฟล์ แยกประเภท **กติกาการแข่งขัน · สนามแข่งขัน · กำหนดการแข่งขัน · เอกสารอื่น ๆ**
+และผูกกับ **ประเภทการแข่งขัน** ได้ (เช่น กติกาซูโม่ 3 กก. → แสดงลิงก์ในแถวของประเภทนั้นด้วย)
+
+ผู้ใช้เห็นปุ่มลัด “กติกา / สนามแข่งขัน / กำหนดการ” ด้านบนหน้ารายละเอียด และรายการเอกสารทั้งหมดแบ่งตามกลุ่ม
+— แตะเพื่อเปิด PDF ในแท็บใหม่ (iPhone และ Android เปิดดูได้ทันที)
+
+**วิธีแนบ:** จัดการข้อมูล → ✏️ แก้ไขรายการ → ส่วน **เอกสาร PDF** → กด **+ กติกา / + สนามแข่งขัน / + กำหนดการ**
+→ ตั้งชื่อ → เลือก “ใช้กับประเภท” (หรือ “ทั้งรายการ”) → วางลิงก์ หรือกด **อัปโหลด PDF** → บันทึกรายการ
+
+แหล่งเก็บไฟล์ (เลือกได้ตามสะดวก ใช้ปนกันได้):
+
+| วิธี | ค่าใช้จ่าย | วิธีทำ |
+|---|---|---|
+| **ลิงก์ Google Drive** | ฟรี | อัปโหลด PDF ขึ้น Drive → แชร์ → การเข้าถึงทั่วไป: **ทุกคนที่มีลิงก์** → คัดลอกลิงก์ → วางในช่องลิงก์ |
+| **อัปโหลดตรงจากแอป** (Cloud Storage) | ต้องใช้แผน **Blaze** (มีโควตาใช้ฟรีเมื่อเลือก region สหรัฐฯ) | ดูขั้นตอนด้านล่าง — ไฟล์ไม่เกิน 20 MB, รับเฉพาะ PDF, อัปโหลด/ลบได้เฉพาะผู้ดูแล |
+| **ไฟล์ใน repo นี้** | ฟรี | วางไฟล์ในโฟลเดอร์ `docs/` แล้วใส่ลิงก์เป็นพาธ เช่น `docs/rules-2027.pdf` (เปิดแล้วดูออฟไลน์ได้) |
+
+**เปิดใช้การอัปโหลดตรง (Cloud Storage)**
+1. Firebase Console → ⚙️ → **Usage and billing → Modify plan → Blaze** (ผูกบัตร; ตั้ง budget alert ได้)
+2. **Build → Storage → Get started** → เลือก location → **Start in production mode**
+   - `us-central1` / `us-east1` / `us-west1`: ได้โควตาใช้ฟรี (เช่น เก็บไฟล์ 5 GB) — เหมาะกับไฟล์ PDF จำนวนไม่มาก
+   - region อื่น (เช่น `asia-southeast1`): คิดค่าบริการตามขนาดไฟล์จริง ซึ่งสำหรับ PDF ไม่กี่สิบไฟล์ถือว่าน้อยมาก
+3. แท็บ **Rules** → วางเนื้อหาไฟล์ `storage.rules` → **Publish**
+   (ถ้าระบบถามเรื่องสิทธิ์ให้ Storage อ่าน Firestore เพื่อตรวจผู้ดูแล ให้กด **Allow/Grant**)
+
+> ถ้ายังไม่ได้เปิด Cloud Storage ปุ่ม “อัปโหลด PDF” จะแจ้งให้ใช้ลิงก์แทน — ใช้ลิงก์ Google Drive ได้ตลอด
+
+---
+
 ## รูปแบบข้อมูล
 
 แต่ละรายการคือเอกสารใน collection `competitions` (Document ID = รหัสรายการ เช่น `siam-robo-league-2026`)
@@ -139,6 +170,10 @@ npx firebase-tools deploy --only hosting,firestore:rules
   "fee": "500–1,200 บาท/ทีม",
   "categories": [
     { "name": "Robot Sumo 3 kg", "type": "sumo", "level": "มัธยม", "teamSize": "2–3 คน", "fee": "800 บาท" }
+  ],
+  "documents": [                           // rules = กติกา · field = สนามแข่งขัน · schedule = กำหนดการ · other
+    { "type": "rules", "title": "กติกาซูโม่ 3 กก.", "url": "https://drive.google.com/file/d/…/view", "category": "Robot Sumo 3 kg" },
+    { "type": "schedule", "title": "กำหนดการ 2 วัน", "url": "docs/siam-schedule.pdf" }
   ]
 }
 ```
@@ -155,7 +190,7 @@ npx firebase-tools deploy --only hosting,firestore:rules
 npm start                 # เปิดเว็บที่ http://localhost:8080
 npm test                  # ทดสอบตรรกะหลัก (สถานะ, การแจ้งเตือน, .ics, ตัวแปลงข้อมูล Firestore)
 npm run validate          # ตรวจ data/competitions.json
-npm run emulators         # Firebase Emulator (Firestore + Auth) — ต้องมี Java
+npm run emulators         # Firebase Emulator (Firestore + Auth + Storage) — ต้องมี Java
 ```
 
 ทดสอบกับ Emulator: ตั้ง `emulator: true` และ `apiKey: 'demo-key'`, `projectId: 'demo-robocal'` ใน `js/firebase-config.js` ชั่วคราว
@@ -170,9 +205,10 @@ js/firebase-config.js                          ⚙️ ค่าการเช�
 js/firebase.js                                 Firestore / Auth / Cloud Messaging
 js/app.js · state.js · ui.js · charts.js · notify.js · icons.js
 js/views/                                      dashboard · calendar · list · detail · alerts · settings · admin
-firestore.rules · firestore.indexes.json · firebase.json
+firestore.rules · storage.rules · firestore.indexes.json · firebase.json
 functions/                                     Cloud Functions: dailyReminders, calendar + run-reminders.js
 data/competitions.json · data/schema.json      ข้อมูลตัวอย่าง (ใช้นำเข้า) + โครงสร้างข้อมูล
+docs/samples/                                  PDF ตัวอย่าง (กติกา · แบบสนาม · กำหนดการ)
 scripts/ · tests/                              สคริปต์ (validate, build-ics, build-icons) และเทสต์
 deploy/                                        GitHub Actions (ไม่บังคับ): เผยแพร่ Pages, ส่งแจ้งเตือน
 ```

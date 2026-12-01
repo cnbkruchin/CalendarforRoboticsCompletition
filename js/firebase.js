@@ -24,7 +24,7 @@ export const projectId = configured ? config.projectId : '';
 export const calendarFeedUrl = configured ? (config.calendarFeedUrl || '') : '';
 
 const emu = config.emulator
-  ? { firestore: '127.0.0.1:8085', auth: 'http://127.0.0.1:9099', ...(typeof config.emulator === 'object' ? config.emulator : {}) }
+  ? { firestore: '127.0.0.1:8085', auth: 'http://127.0.0.1:9099', storage: '127.0.0.1:9199', ...(typeof config.emulator === 'object' ? config.emulator : {}) }
   : null;
 
 let initPromise = null;
@@ -305,4 +305,83 @@ export async function unsubscribePush() {
     const m = await messaging();
     await msgMod.deleteToken(m);
   } catch (e) { /* ignore */ }
+}
+
+/* ---------- ไฟล์เอกสาร PDF (Cloud Storage for Firebase — ต้องใช้แผน Blaze) ---------- */
+
+export const storageConfigured = configured && !!config.storageBucket;
+
+let stPromise = null;
+let st, stMod;
+async function initStorage() {
+  await initAuth(); // การอัปโหลดต้องใช้สิทธิ์ผู้ดูแล
+  if (!stPromise) {
+    stPromise = (async () => {
+      stMod = await import(`${CDN}/firebase-storage.js`);
+      st = stMod.getStorage(app);
+      if (emu) stMod.connectStorageEmulator(st, '127.0.0.1', Number((emu.storage || '127.0.0.1:9199').split(':')[1]));
+    })();
+    stPromise.catch(() => { stPromise = null; });
+  }
+  return stPromise;
+}
+
+function safeName(name) {
+  const base = String(name || 'document').replace(/\.pdf$/i, '')
+    .normalize('NFKD').replace(/[^\w฀-๿-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  return `${base || 'document'}.pdf`;
+}
+
+/**
+ * อัปโหลดไฟล์ PDF — onProgress(0..1) — คืนค่า { url, path, size, name }
+ * คืนค่า task ผ่าน opts.onTask เพื่อให้ยกเลิกได้
+ */
+export async function uploadPdf(file, { onProgress, onTask } = {}) {
+  if (!file) throw new Error('ไม่ได้เลือกไฟล์');
+  if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+    const err = new Error('รองรับเฉพาะไฟล์ PDF'); err.code = 'doc/not-pdf'; throw err;
+  }
+  if (file.size > C.MAX_DOC_BYTES) {
+    const err = new Error(`ไฟล์ใหญ่เกิน ${C.fmtBytes(C.MAX_DOC_BYTES)}`); err.code = 'doc/too-large'; throw err;
+  }
+  await initStorage();
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+  const rand = Math.random().toString(36).slice(2, 8);
+  const path = `documents/${stamp}-${rand}-${safeName(file.name)}`;
+  const ref = stMod.ref(st, path);
+  const task = stMod.uploadBytesResumable(ref, file, {
+    contentType: 'application/pdf',
+    cacheControl: 'public, max-age=86400',
+    contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+  });
+  if (onTask) onTask(task);
+  await new Promise((resolve, reject) => {
+    task.on('state_changed', (snap) => { if (onProgress && snap.totalBytes) onProgress(snap.bytesTransferred / snap.totalBytes); }, reject, resolve);
+  });
+  return { url: await stMod.getDownloadURL(ref), path, size: file.size, name: file.name };
+}
+
+// ลบไฟล์ที่ไม่ได้ใช้แล้ว (ไม่ถือเป็นข้อผิดพลาดถ้าไฟล์ถูกลบไปก่อนแล้ว)
+export async function deleteFiles(paths) {
+  const list = (paths || []).filter((p) => p && p.startsWith('documents/'));
+  if (!list.length) return;
+  await initStorage();
+  await Promise.all(list.map((p) => stMod.deleteObject(stMod.ref(st, p)).catch(() => {})));
+}
+
+export function storageErrorText(err) {
+  const code = (err && err.code) || '';
+  if (code === 'doc/not-pdf' || code === 'doc/too-large') return err.message;
+  return ({
+    'storage/unauthorized': 'ไม่มีสิทธิ์อัปโหลด — ตรวจว่าเป็นผู้ดูแล และได้ Publish กฎใน storage.rules แล้ว',
+    'storage/unauthenticated': 'กรุณาเข้าสู่ระบบผู้ดูแลก่อนอัปโหลด',
+    'storage/canceled': 'ยกเลิกการอัปโหลดแล้ว',
+    'storage/quota-exceeded': 'พื้นที่จัดเก็บไฟล์เต็ม',
+    'storage/retry-limit-exceeded': 'อินเทอร์เน็ตไม่เสถียร อัปโหลดไม่สำเร็จ ลองใหม่อีกครั้ง',
+    'storage/bucket-not-found': 'ยังไม่ได้เปิดใช้ Cloud Storage ในโปรเจกต์ (ต้องใช้แผน Blaze) — วางลิงก์ PDF จาก Google Drive แทนได้',
+    'storage/project-not-found': 'ยังไม่ได้เปิดใช้ Cloud Storage ในโปรเจกต์ (ต้องใช้แผน Blaze) — วางลิงก์ PDF จาก Google Drive แทนได้',
+    'storage/object-not-found': 'ยังไม่ได้เปิดใช้ Cloud Storage ในโปรเจกต์ (ต้องใช้แผน Blaze) — วางลิงก์ PDF จาก Google Drive แทนได้',
+    'storage/unauthorized-app': 'แอปนี้ไม่ได้รับอนุญาตให้ใช้ Cloud Storage (ตรวจ App Check ใน Firebase Console)',
+    'storage/unknown': 'อัปโหลดไม่ได้ — ถ้ายังไม่ได้เปิด Cloud Storage (ต้องใช้แผน Blaze) ให้วางลิงก์ PDF จาก Google Drive แทน',
+  })[code] || (err && err.message) || 'อัปโหลดไม่สำเร็จ';
 }

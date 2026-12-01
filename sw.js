@@ -1,10 +1,11 @@
 /* RoboCal Service Worker — ทำงานออฟไลน์ + ตรวจกำหนดการและแจ้งเตือนในเบื้องหลัง */
 importScripts('./js/core.js');
 
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const SHELL_CACHE = `robocal-shell-${VERSION}`;
 const DATA_CACHE = 'robocal-data';
 const RUNTIME_CACHE = 'robocal-runtime';
+const DOCS_CACHE = 'robocal-docs';
 const DATA_PATH = './data/competitions.json';
 
 const SHELL = [
@@ -51,7 +52,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const keep = [SHELL_CACHE, DATA_CACHE, RUNTIME_CACHE];
+    const keep = [SHELL_CACHE, DATA_CACHE, RUNTIME_CACHE, DOCS_CACHE];
     for (const key of await caches.keys()) if (!keep.includes(key)) await caches.delete(key);
     await self.clients.claim();
   })());
@@ -102,6 +103,11 @@ self.addEventListener('fetch', (event) => {
     if (url.pathname.endsWith('.json') || url.pathname.endsWith('.ics') || url.pathname.endsWith('/firebase-config.js')) {
       const key = url.origin + url.pathname;
       event.respondWith(networkFirst(req, DATA_CACHE, key));
+      return;
+    }
+    // เอกสาร PDF ในเว็บไซต์ (เช่น docs/…) — เปิดแล้วเก็บไว้ดูออฟไลน์ได้ (เช่น ที่สนามแข่งขันสัญญาณไม่ดี)
+    if (url.pathname.toLowerCase().endsWith('.pdf')) {
+      event.respondWith(networkFirst(req, DOCS_CACHE, url.origin + url.pathname));
       return;
     }
     if (req.mode === 'navigate') {

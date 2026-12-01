@@ -114,6 +114,11 @@
         { "name": "Robot Soccer 2 vs 2", "type": "soccer", "level": "มัธยม", "teamSize": "2–4 คน", "fee": "1,200 บาท" },
         { "name": "AI Vision Challenge", "type": "ai", "level": "มัธยมปลาย", "teamSize": "2–3 คน", "fee": "1,000 บาท" }
       ],
+      "documents": [
+        { "type": "rules", "title": "กติกา Line Tracing Junior (ตัวอย่าง)", "url": "docs/samples/siam-line-tracing-rules.pdf", "category": "Line Tracing Junior", "size": 67316 },
+        { "type": "field", "title": "แบบสนาม Line Tracing Junior (ตัวอย่าง)", "url": "docs/samples/siam-line-tracing-field.pdf", "category": "Line Tracing Junior", "size": 63827 },
+        { "type": "schedule", "title": "กำหนดการแข่งขัน 19–20 ธ.ค. 2569 (ตัวอย่าง)", "url": "docs/samples/siam-robo-league-schedule.pdf", "size": 61540 }
+      ],
       "description": "การแข่งขันหุ่นยนต์ระดับประเทศ รวม 4 ประเภทการแข่งขันในงานเดียว มีพื้นที่จัดแสดงนวัตกรรมและเวิร์กช็อป"
     },
     {

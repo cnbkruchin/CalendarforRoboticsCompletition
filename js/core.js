@@ -24,6 +24,35 @@
   };
   const CATEGORY_ORDER = ['line', 'sumo', 'soccer', 'rescue', 'ai', 'lego', 'drone', 'maze', 'other'];
 
+  // ประเภทเอกสารแนบ (PDF) ของแต่ละรายการแข่งขัน — เรียงตามลำดับที่แสดงผล
+  const DOC_TYPES = {
+    rules:    { label: 'กติกาการแข่งขัน', short: 'กติกา' },
+    field:    { label: 'สนามแข่งขัน',     short: 'สนามแข่งขัน' },
+    schedule: { label: 'กำหนดการแข่งขัน', short: 'กำหนดการ' },
+    other:    { label: 'เอกสารอื่น ๆ',     short: 'เอกสาร' },
+  };
+  const DOC_ORDER = ['rules', 'field', 'schedule', 'other'];
+  const MAX_DOC_BYTES = 20 * 1024 * 1024; // 20 MB
+
+  // ลิงก์เอกสารอาจเป็น URL เต็ม หรือพาธในเว็บไซต์ (เช่น docs/rules.pdf)
+  function docUrl(url, siteUrl) {
+    if (!url) return '';
+    if (/^https?:\/\//i.test(url)) return url;
+    try { return siteUrl ? new URL(url, siteUrl).href : url; } catch (e) { return url; }
+  }
+  function docsOf(c) {
+    return (Array.isArray(c.documents) ? c.documents : [])
+      .filter((d) => d && d.url)
+      .slice()
+      .sort((a, b) => DOC_ORDER.indexOf(DOC_TYPES[a.type] ? a.type : 'other') - DOC_ORDER.indexOf(DOC_TYPES[b.type] ? b.type : 'other'));
+  }
+  function fmtBytes(n) {
+    if (!n && n !== 0) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  }
+
   const LEVELS = {
     local: 'ระดับจังหวัด',
     regional: 'ระดับภูมิภาค',
@@ -459,6 +488,10 @@
     }
     if (c.fee) lines.push(`ค่าสมัคร: ${c.fee}`);
     if (c.website) lines.push(`เว็บไซต์: ${c.website}`);
+    for (const d of docsOf(c)) {
+      const t = DOC_TYPES[d.type] || DOC_TYPES.other;
+      lines.push(`${t.short}${d.category ? ` (${d.category})` : ''}: ${docUrl(d.url, siteUrl)}`);
+    }
     if (siteUrl) lines.push(`รายละเอียด: ${siteUrl}#/event/${encodeURIComponent(c.id)}`);
     return lines.join('\n');
   }
@@ -583,6 +616,16 @@
         if (!cat.name) errors.push(`${where}: ประเภทการแข่งขันต้องมีชื่อ`);
         if (cat.type && !CATEGORY_TYPES[cat.type]) errors.push(`${where}: ไม่รู้จักชนิด "${cat.type}" (ใช้ได้: ${CATEGORY_ORDER.join(', ')})`);
       }
+      if (c.documents != null && !Array.isArray(c.documents)) errors.push(`${where}: documents ต้องเป็น array`);
+      if (Array.isArray(c.documents) && c.documents.length > 30) errors.push(`${where}: แนบเอกสารได้ไม่เกิน 30 ไฟล์`);
+      for (const d of Array.isArray(c.documents) ? c.documents : []) {
+        if (!d || !d.url) { errors.push(`${where}: เอกสารแนบต้องมีลิงก์ (url)`); continue; }
+        if (/^\s*(javascript|data):/i.test(d.url)) errors.push(`${where}: ลิงก์เอกสารไม่ปลอดภัย`);
+        else if (!/^https?:\/\//i.test(d.url) && /^[a-z][a-z0-9+.-]*:/i.test(d.url)) errors.push(`${where}: ลิงก์เอกสารต้องขึ้นต้นด้วย https:// (${d.title || d.url})`);
+        if (d.type && !DOC_TYPES[d.type]) errors.push(`${where}: ไม่รู้จักประเภทเอกสาร "${d.type}" (ใช้ได้: ${DOC_ORDER.join(', ')})`);
+        if (!d.title) warnings.push(`${where}: เอกสารแนบควรมีชื่อ`);
+        if (d.category && !(c.categories || []).some((x) => x.name === d.category)) warnings.push(`${where}: เอกสาร "${d.title || d.url}" อ้างถึงประเภท "${d.category}" ที่ไม่มีในรายการ`);
+      }
       if (c.level && !LEVELS[c.level]) errors.push(`${where}: level ต้องเป็น ${Object.keys(LEVELS).join(' / ')}`);
       if (c.status && !['confirmed', 'tentative', 'cancelled'].includes(c.status)) errors.push(`${where}: status ต้องเป็น confirmed / tentative / cancelled`);
     });
@@ -592,13 +635,14 @@
   function normalize(data) {
     const list = (data && Array.isArray(data.competitions) ? data.competitions : [])
       .filter((c) => c && c.id && c.name && c.event && c.event.start)
-      .map((c) => Object.assign({ categories: [], venue: {}, registration: {}, tags: [] }, c));
+      .map((c) => Object.assign({ categories: [], venue: {}, registration: {}, tags: [], documents: [] }, c));
     list.sort((a, b) => (parseDate(a.event.start) - parseDate(b.event.start)) || a.name.localeCompare(b.name, 'th'));
     return Object.assign({}, data, { competitions: list });
   }
 
   root.RoboCore = {
     DAY, CATEGORY_TYPES, CATEGORY_ORDER, LEVELS, REGIONS, STATUS, DEFAULT_SETTINGS,
+    DOC_TYPES, DOC_ORDER, MAX_DOC_BYTES, docUrl, docsOf, fmtBytes,
     TH_MONTHS, TH_MONTHS_SHORT, TH_DAYS, TH_DAYS_SHORT, MILESTONE_LABEL,
     parseDate, hasTime, startOfDay, addDays, daysBetween, dateKey, monthKey,
     fmtDate, fmtTime, fmtMonth, fmtValue, fmtRange, relDays, beYear,

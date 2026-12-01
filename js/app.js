@@ -159,6 +159,11 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'share': { const c = byId(el.dataset.id); if (c) share(c); break; }
+    case 'scroll-docs': {
+      const sec = document.getElementById('docs');
+      if (sec) { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); sec.focus({ preventScroll: true }); }
+      break;
+    }
     case 'copy': copy(el.dataset.text, 'คัดลอกลิงก์แล้ว'); break;
     case 'refresh': {
       const btn = document.querySelector('.appbar [data-action="refresh"]');

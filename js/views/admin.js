@@ -1,7 +1,7 @@
 // หน้าจัดการข้อมูล: ผู้ดูแลเข้าสู่ระบบด้วย Firebase Authentication แล้วแก้ไขข้อมูลใน Firestore ได้ทันที (อัปเดตแบบเรียลไทม์)
 import { state, SOURCE } from '../state.js';
 import { icon } from '../icons.js';
-import { esc, toast, download, empty } from '../ui.js';
+import { esc, toast, download, empty, docHref } from '../ui.js';
 import * as fb from '../firebase.js';
 
 const C = self.RoboCore;
@@ -65,6 +65,53 @@ function select(label, name, c, options) {
     ${options.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 }
 
+/* ---------- เอกสาร PDF (กติกา · สนามแข่งขัน · กำหนดการ) ---------- */
+
+// เลือกเฉพาะไฟล์ที่ไม่มีรายการอื่นอ้างถึง (เช่น รายการที่ทำสำเนามาใช้ไฟล์เดียวกัน)
+function unreferenced(paths, exceptId) {
+  const used = new Set();
+  for (const c of state.list) if (c.id !== exceptId) for (const d of c.documents || []) if (d.path) used.add(d.path);
+  return paths.filter((p) => p && !used.has(p));
+}
+
+function categoryOptions(names, current) {
+  const opts = [['', 'ทั้งรายการ'], ...names.map((n) => [n, n])];
+  if (current && !names.includes(current)) opts.push([current, `${current} (ไม่พบในรายการ)`]);
+  return opts.map(([v, l]) => `<option value="${esc(v)}" ${v === (current || '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
+
+function docRow(d = {}, catNames = []) {
+  const uploaded = !!d.path;
+  const type = C.DOC_TYPES[d.type] ? d.type : 'rules';
+  return `<div class="doc-row" data-doc data-path="${esc(d.path || '')}" data-size="${esc(d.size || '')}">
+    <div class="doc-fields">
+      <select data-doc-field="type" aria-label="ประเภทเอกสาร">${C.DOC_ORDER.map((t) => `<option value="${t}" ${t === type ? 'selected' : ''}>${esc(C.DOC_TYPES[t].label)}</option>`).join('')}</select>
+      <input type="text" data-doc-field="title" value="${esc(d.title || '')}" placeholder="ชื่อเอกสาร เช่น กติกาซูโม่ 3 กก." aria-label="ชื่อเอกสาร">
+      <select data-doc-field="category" aria-label="ใช้กับประเภทการแข่งขัน">${categoryOptions(catNames, d.category)}</select>
+      <input type="url" data-doc-field="url" value="${esc(d.url || '')}" placeholder="วางลิงก์ PDF (https://…)${fb.storageConfigured ? ' หรือกดอัปโหลด' : ''}" aria-label="ลิงก์ไฟล์ PDF" ${uploaded ? 'readonly' : ''}>
+    </div>
+    <div class="doc-acts">
+      ${fb.storageConfigured ? `<label class="btn btn-sm doc-upload">${icon('upload')}<span data-upload-label>${uploaded ? 'เปลี่ยนไฟล์' : 'อัปโหลด PDF'}</span><input type="file" accept="application/pdf,.pdf" data-doc-file hidden></label>` : ''}
+      <a class="icon-btn" data-doc-open href="${esc(d.url ? docHref(d) : '#')}" target="_blank" rel="noopener" aria-label="เปิดดูเอกสาร" ${d.url ? '' : 'hidden'}>${icon('external')}</a>
+      <button type="button" class="icon-btn" data-doc-remove aria-label="ลบเอกสารนี้">${icon('trash')}</button>
+    </div>
+    <div class="doc-status" data-doc-status>${uploaded ? `${icon('check')} อัปโหลดแล้ว${d.size ? ` · ${esc(C.fmtBytes(d.size))}` : ''}` : ''}</div>
+  </div>`;
+}
+
+function docsFieldset(c) {
+  const names = (c.categories || []).map((x) => x.name).filter(Boolean);
+  return `<fieldset><legend>${icon('paperclip')} เอกสาร PDF (กติกา · สนามแข่งขัน · กำหนดการ)</legend>
+    <div class="doc-rows" data-docs>${(c.documents || []).map((d) => docRow(d, names)).join('')}</div>
+    <div class="row" style="margin-top:10px">
+      ${C.DOC_ORDER.map((t) => `<button type="button" class="btn btn-sm" data-doc-add="${t}">${icon('plus')}${esc(C.DOC_TYPES[t].short === 'เอกสาร' ? 'เอกสารอื่น ๆ' : C.DOC_TYPES[t].short)}</button>`).join('')}
+    </div>
+    <p class="hint" style="margin-top:8px">${fb.storageConfigured
+      ? `อัปโหลดไฟล์ PDF ได้ครั้งละไม่เกิน ${C.fmtBytes(C.MAX_DOC_BYTES)} หรือวางลิงก์ PDF เช่นจาก Google Drive (ตั้งค่าการแชร์เป็น “ทุกคนที่มีลิงก์”) · เลือก “ใช้กับประเภท” เพื่อผูกกติกา/สนามกับประเภทการแข่งขันนั้น`
+      : 'วางลิงก์ PDF เช่นจาก Google Drive (ตั้งค่าการแชร์เป็น “ทุกคนที่มีลิงก์”) หรือเว็บไซต์ผู้จัด'}</p>
+  </fieldset>`;
+}
+
 function editorHtml(c, isNew) {
   const close = (c.registration && c.registration.close) || '';
   const closeDate = close.slice(0, 10), closeTime = close.length > 10 ? close.slice(11, 16) : '';
@@ -102,6 +149,7 @@ function editorHtml(c, isNew) {
         <div class="cat-rows" data-cats>${(c.categories && c.categories.length ? c.categories : [{}]).map(catRow).join('')}</div>
         <button type="button" class="btn btn-sm" data-cat-add style="margin-top:10px">${icon('plus')}เพิ่มประเภท</button>
       </fieldset>
+      ${docsFieldset(c)}
       <fieldset><legend>ข้อมูลเพิ่มเติม</legend><div class="form-grid">
         ${field('ค่าสมัคร (สรุป)', 'fee', view, { placeholder: 'เช่น 500 บาท/ทีม' })}
         ${field('เว็บไซต์', 'website', view, { type: 'url' })}
@@ -140,6 +188,13 @@ function readEditor(form, base) {
     row.querySelectorAll('[data-cat-field]').forEach((i) => { if (i.value.trim()) cat[i.dataset.catField] = i.value.trim(); });
     return cat;
   }).filter((cat) => cat.name);
+  out.documents = [...form.querySelectorAll('[data-doc]')].map((row) => {
+    const d = {};
+    row.querySelectorAll('[data-doc-field]').forEach((i) => { if (i.value.trim()) d[i.dataset.docField] = i.value.trim(); });
+    if (row.dataset.path) d.path = row.dataset.path;
+    if (row.dataset.size) d.size = Number(row.dataset.size);
+    return d;
+  }).filter((d) => d.url);
   for (const k of ['venue', 'registration', 'contact', 'event']) {
     if (out[k] && typeof out[k] === 'object' && !Object.keys(out[k]).length) delete out[k];
   }
@@ -154,10 +209,94 @@ function openEditor(base, isNew, onSave) {
   dlg.innerHTML = editorHtml(base, isNew);
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
-  const close = () => { dlg.close(); dlg.remove(); };
-  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  const submitBtn = form.querySelector('[type="submit"]');
+  const originalPaths = new Set((base.documents || []).map((d) => d.path).filter(Boolean));
+  const sessionUploads = new Set(); // ไฟล์ที่อัปโหลดระหว่างแก้ไขครั้งนี้
+  let uploading = 0;
+  let saved = false;
+  const close = () => {
+    // ปิดโดยไม่บันทึก → ลบไฟล์ที่เพิ่งอัปโหลดทิ้ง ไม่ให้ค้างในพื้นที่จัดเก็บ
+    if (!saved && sessionUploads.size) fb.deleteFiles([...sessionUploads]);
+    dlg.close(); dlg.remove();
+  };
+  const catNames = () => [...form.querySelectorAll('[data-cat] [data-cat-field="name"]')].map((i) => i.value.trim()).filter(Boolean);
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); if (!uploading) close(); });
+  // รายชื่อประเภทการแข่งขันในตัวเลือกของเอกสาร อัปเดตตามที่พิมพ์ในฟอร์ม
+  dlg.addEventListener('focusin', (e) => {
+    const sel = e.target.closest('[data-doc-field="category"]');
+    if (sel) sel.innerHTML = categoryOptions(catNames(), sel.value);
+  });
+  dlg.addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-doc-field="url"]');
+    if (!inp) return;
+    const open = inp.closest('[data-doc]').querySelector('[data-doc-open]');
+    open.hidden = !inp.value.trim();
+    open.href = inp.value.trim() ? docHref({ url: inp.value.trim() }) : '#';
+  });
+  dlg.addEventListener('change', async (e) => {
+    const inp = e.target.closest('[data-doc-file]');
+    if (!inp) return;
+    const file = inp.files[0];
+    inp.value = '';
+    if (!file) return;
+    const row = inp.closest('[data-doc]');
+    const status = row.querySelector('[data-doc-status]');
+    const urlInput = row.querySelector('[data-doc-field="url"]');
+    const titleInput = row.querySelector('[data-doc-field="title"]');
+    const label = row.querySelector('[data-upload-label]');
+    uploading++;
+    submitBtn.disabled = true;
+    row.classList.add('is-busy');
+    status.innerHTML = '<div class="meter" role="progressbar" aria-label="กำลังอัปโหลด" aria-valuemin="0" aria-valuemax="100"><span style="width:0%"></span></div><span>กำลังอัปโหลด 0%</span>';
+    try {
+      const res = await fb.uploadPdf(file, {
+        onProgress: (p) => {
+          const pct = Math.round(p * 100);
+          status.querySelector('.meter span').style.width = `${pct}%`;
+          status.querySelector('.meter').setAttribute('aria-valuenow', String(pct));
+          status.lastElementChild.textContent = `กำลังอัปโหลด ${pct}%`;
+        },
+      });
+      // แทนที่ไฟล์ที่เพิ่งอัปโหลดในรอบนี้ → ลบไฟล์เก่าทิ้งเลย
+      if (row.dataset.path && sessionUploads.has(row.dataset.path)) {
+        fb.deleteFiles([row.dataset.path]);
+        sessionUploads.delete(row.dataset.path);
+      }
+      sessionUploads.add(res.path);
+      row.dataset.path = res.path;
+      row.dataset.size = String(res.size);
+      urlInput.value = res.url;
+      urlInput.readOnly = true;
+      if (!titleInput.value.trim()) titleInput.value = res.name.replace(/\.pdf$/i, '');
+      if (label) label.textContent = 'เปลี่ยนไฟล์';
+      const open = row.querySelector('[data-doc-open]');
+      open.href = res.url; open.hidden = false;
+      status.innerHTML = `${icon('check')} อัปโหลดแล้ว · ${esc(C.fmtBytes(res.size))}`;
+    } catch (err) {
+      status.innerHTML = `<span class="doc-error">${icon('alertCircle')} ${esc(fb.storageErrorText(err))}</span>`;
+    } finally {
+      uploading--;
+      row.classList.remove('is-busy');
+      if (!uploading) submitBtn.disabled = false;
+    }
+  });
   dlg.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]')) close();
+    if (e.target.closest('[data-close]') && !uploading) close();
+    const addDoc = e.target.closest('[data-doc-add]');
+    if (addDoc) {
+      dlg.querySelector('[data-docs]').insertAdjacentHTML('beforeend', docRow({ type: addDoc.dataset.docAdd }, catNames()));
+      dlg.querySelector('[data-docs] [data-doc]:last-child [data-doc-field="title"]').focus();
+    }
+    const rmDoc = e.target.closest('[data-doc-remove]');
+    if (rmDoc) {
+      const row = rmDoc.closest('[data-doc]');
+      if (row.classList.contains('is-busy')) return;
+      if (row.dataset.path && sessionUploads.has(row.dataset.path)) {
+        fb.deleteFiles([row.dataset.path]);
+        sessionUploads.delete(row.dataset.path);
+      }
+      row.remove();
+    }
     if (e.target.closest('[data-cat-add]')) {
       dlg.querySelector('[data-cats]').insertAdjacentHTML('beforeend', catRow());
       dlg.querySelector('[data-cats] [data-cat]:last-child input').focus();
@@ -169,7 +308,12 @@ function openEditor(base, isNew, onSave) {
     e.preventDefault();
     const obj = clean(readEditor(form, base));
     if (!obj.id) obj.id = uniqueId(slugify(obj.nameEn || obj.name) || null, isNew ? null : base.id);
+    if (uploading) return;
     const { errors, warnings } = C.validate({ competitions: [obj] });
+    form.querySelectorAll('[data-doc]').forEach((row) => {
+      const title = row.querySelector('[data-doc-field="title"]').value.trim();
+      if (!row.querySelector('[data-doc-field="url"]').value.trim()) errors.push(`เอกสาร “${title || 'ไม่มีชื่อ'}” ยังไม่มีไฟล์หรือลิงก์ — อัปโหลดไฟล์ วางลิงก์ หรือกดลบแถวนี้`);
+    });
     if (state.list.some((c) => c.id === obj.id && (isNew || c.id !== base.id))) errors.unshift('รหัส (id) นี้ถูกใช้แล้ว');
     const box = form.querySelector('[data-errors]');
     if (errors.length) {
@@ -181,6 +325,10 @@ function openEditor(base, isNew, onSave) {
     submit.disabled = true;
     try {
       await onSave(obj);
+      saved = true;
+      // ไฟล์เดิมที่ถูกเอาออกจากรายการนี้ (และไม่มีรายการอื่นใช้) → ลบออกจากพื้นที่จัดเก็บ
+      const kept = new Set((obj.documents || []).map((d) => d.path).filter(Boolean));
+      fb.deleteFiles(unreferenced([...originalPaths].filter((p) => !kept.has(p)), base.id));
       close();
       toast(warnings.length ? `บันทึกแล้ว (มีคำเตือน ${warnings.length} ข้อ)` : 'บันทึกลงฐานข้อมูลแล้ว', { tone: 'success' });
     } catch (err) {
@@ -291,7 +439,7 @@ function dataCard(now) {
     <div class="admin-list">${comps.length ? comps.map((c) => {
       const st = C.getStatus(c, now);
       return `<div class="admin-item">
-        <div style="min-width:0"><strong>${esc(c.name)}</strong><small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)} · <code>${esc(c.id)}</code></small></div>
+        <div style="min-width:0"><strong>${esc(c.name)}</strong><small>${esc(C.fmtRange(C.timeline(c).start, C.timeline(c).end))} · ${esc(st.label)}${C.docsOf(c).length ? ` · PDF ${C.docsOf(c).length}` : ''} · <code>${esc(c.id)}</code></small></div>
         <div class="acts">
           <button class="icon-btn" type="button" data-edit="${esc(c.id)}" aria-label="แก้ไข ${esc(c.name)}">${icon('edit')}</button>
           <button class="icon-btn" type="button" data-dup="${esc(c.id)}" aria-label="ทำสำเนา ${esc(c.name)}">${icon('copy')}</button>
@@ -391,7 +539,11 @@ export function renderAdmin(el) {
     if (b.dataset.del) {
       const c = find(b.dataset.del);
       if (!c || !confirm(`ลบ “${c.name}” ออกจากฐานข้อมูล? (ผู้ใช้ทุกคนจะไม่เห็นรายการนี้อีก)`)) return;
-      try { await fb.deleteCompetition(c.id); toast('ลบรายการแล้ว'); } catch (err) { fail(err); }
+      try {
+        await fb.deleteCompetition(c.id);
+        fb.deleteFiles(unreferenced((c.documents || []).map((d) => d.path), c.id));
+        toast('ลบรายการแล้ว');
+      } catch (err) { fail(err); }
     }
   });
 

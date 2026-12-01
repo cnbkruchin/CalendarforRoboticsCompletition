@@ -9,8 +9,8 @@
     "build:ics": "node scripts/build-ics.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "test": "TZ=Asia/Bangkok node --test tests/*.test.mjs",
-    "emulators": "firebase emulators:start --only firestore,auth --project demo-robocal",
-    "deploy:rules": "firebase deploy --only firestore:rules",
+    "emulators": "firebase emulators:start --only firestore,auth,storage --project demo-robocal",
+    "deploy:rules": "firebase deploy --only firestore:rules,storage",
     "deploy:functions": "firebase deploy --only functions",
     "deploy:hosting": "firebase deploy --only hosting"
   },

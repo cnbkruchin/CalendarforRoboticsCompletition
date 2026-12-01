@@ -150,3 +150,34 @@ test('fromFsFields แปลงข้อมูล Firestore REST เป็น ob
   const o = C.stripInternal(C.fromFsFields(fields));
   assert.deepEqual(o, { name: 'Cup', sample: true, n: 3, event: { start: '2026-12-19' }, categories: [{ name: 'Sumo', type: 'sumo' }], empty: [] });
 });
+
+test('เอกสารแนบ: ตรวจความถูกต้อง เรียงลำดับ และแปลงลิงก์', () => {
+  const ok = C.validate({ competitions: [comp({ documents: [
+    { type: 'schedule', title: 'กำหนดการ', url: 'https://example.com/s.pdf' },
+    { type: 'rules', title: 'กติกา', url: 'docs/rules.pdf', category: 'Sumo' },
+  ] })] });
+  assert.deepEqual(ok.errors, []);
+  const bad = C.validate({ competitions: [comp({ documents: [
+    { type: 'rules', title: 'ไม่มีลิงก์' },
+    { type: 'nope', url: 'https://x/a.pdf' },
+    { type: 'rules', url: 'javascript:alert(1)' },
+    { type: 'field', url: 'ftp://x/a.pdf' },
+  ] })] });
+  assert.equal(bad.errors.length, 4);
+  const warn = C.validate({ competitions: [comp({ documents: [{ type: 'rules', title: 'x', url: 'https://x/a.pdf', category: 'ไม่มีประเภทนี้' }] })] });
+  assert.equal(warn.errors.length, 0);
+  assert.ok(warn.warnings.some((w) => w.includes('ไม่มีในรายการ')));
+
+  const c = comp({ documents: [{ type: 'other', url: 'https://x/o.pdf' }, { type: 'schedule', url: 'https://x/s.pdf' }, { type: 'rules', url: 'https://x/r.pdf' }, { title: 'no url' }] });
+  assert.deepEqual(C.docsOf(c).map((d) => d.type), ['rules', 'schedule', 'other']);
+  assert.equal(C.docUrl('docs/a.pdf', 'https://u.github.io/repo/'), 'https://u.github.io/repo/docs/a.pdf');
+  assert.equal(C.docUrl('https://drive.google.com/file/d/x/view', 'https://u.github.io/repo/'), 'https://drive.google.com/file/d/x/view');
+  assert.equal(C.fmtBytes(63849), '62 KB');
+  assert.equal(C.fmtBytes(5 * 1024 * 1024), '5.0 MB');
+});
+
+test('ไฟล์ปฏิทิน .ics มีลิงก์เอกสารในรายละเอียด', () => {
+  const ics = C.buildICS([comp({ documents: [{ type: 'rules', title: 'กติกา', url: 'docs/r.pdf', category: 'Sumo' }] })], { siteUrl: 'https://u.github.io/repo/' })
+    .replace(/\r\n /g, '');
+  assert.match(ics, /กติกา \(Sumo\): https:\/\/u\.github\.io\/repo\/docs\/r\.pdf/);
+});

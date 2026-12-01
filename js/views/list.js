@@ -25,7 +25,8 @@ const SORTS = {
 function haystack(c) {
   const v = c.venue || {};
   return [c.name, c.nameEn, c.organizer, v.name, v.province, v.address, c.region,
-    ...(c.categories || []).map((x) => `${x.name} ${x.level || ''}`), ...(c.tags || [])]
+    ...(c.categories || []).map((x) => `${x.name} ${x.level || ''}`), ...(c.tags || []),
+    ...(c.documents || []).map((d) => d.title || '')]
     .filter(Boolean).join(' ').toLowerCase();
 }
 

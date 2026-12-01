@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// กฎความปลอดภัยของไฟล์เอกสาร (Cloud Storage for Firebase)
+// - ทุกคนเปิดอ่านเอกสาร PDF ได้
+// - อัปโหลด/ลบได้เฉพาะผู้ดูแล (มีเอกสาร admins/{uid} ใน Firestore)
+// - รับเฉพาะไฟล์ PDF ขนาดไม่เกิน 20 MB
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+
+    match /documents/{file} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && file.matches('.*[.]pdf')
+        && request.resource.contentType == 'application/pdf'
+        && request.resource.size < 20 * 1024 * 1024;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+  }
+}
