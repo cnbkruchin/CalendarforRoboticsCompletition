@@ -224,6 +224,7 @@ function setupCard() {
   const host = location.hostname || 'โดเมนของคุณ';
   return `<section class="card" aria-labelledby="setup-t">
     <div class="card-head"><h2 id="setup-t">${icon('database')}เชื่อมต่อ Firebase</h2><span class="badge tone-warning">${icon('alert')}ยังไม่ได้ตั้งค่า</span></div>
+    ${fb.configError ? `<div class="banner" style="--tone:var(--critical);margin-bottom:12px">${icon('alertCircle')}<div class="banner-body"><strong>ไฟล์ตั้งค่าผิดรูปแบบ</strong><span class="muted">${esc(fb.configError)}</span></div></div>` : ''}
     <p class="muted small" style="margin-bottom:12px">ตอนนี้แอปแสดงข้อมูลตัวอย่างจากไฟล์ <code>data/competitions.json</code> (อ่านอย่างเดียว) ทำตามขั้นตอนนี้เพื่อใช้ฐานข้อมูล Firebase จริง</p>
     <ol class="steps-howto">
       <li>สร้างโปรเจกต์ที่ <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase Console</a></li>

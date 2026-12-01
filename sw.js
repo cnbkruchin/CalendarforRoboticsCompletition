@@ -1,7 +1,7 @@
 /* RoboCal Service Worker — ทำงานออฟไลน์ + ตรวจกำหนดการและแจ้งเตือนในเบื้องหลัง */
 importScripts('./js/core.js');
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const SHELL_CACHE = `robocal-shell-${VERSION}`;
 const DATA_CACHE = 'robocal-data';
 const RUNTIME_CACHE = 'robocal-runtime';
@@ -98,7 +98,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   if (url.origin === self.location.origin) {
-    if (url.pathname.endsWith('.json') || url.pathname.endsWith('.ics')) {
+    // ข้อมูลและไฟล์ตั้งค่า Firebase: ใช้ฉบับล่าสุดจากเซิร์ฟเวอร์ก่อนเสมอ
+    if (url.pathname.endsWith('.json') || url.pathname.endsWith('.ics') || url.pathname.endsWith('/firebase-config.js')) {
       const key = url.origin + url.pathname;
       event.respondWith(networkFirst(req, DATA_CACHE, key));
       return;

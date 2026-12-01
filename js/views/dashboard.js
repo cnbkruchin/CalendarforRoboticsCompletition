@@ -4,6 +4,7 @@ import { icon } from '../icons.js';
 import { esc, compCard, alertRow, empty, venueText, typesOf, catType, KIND_LABEL } from '../ui.js';
 import { columnChart, barList } from '../charts.js';
 import { env } from '../notify.js';
+import { configError } from '../firebase.js';
 
 const C = self.RoboCore;
 
@@ -166,6 +167,8 @@ export function renderDashboard(el) {
       </div>
     </header>
 
+    ${configError ? `<div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}
+      <div class="banner-body"><strong>การตั้งค่า Firebase ผิดรูปแบบ — กำลังแสดงข้อมูลตัวอย่างแทน</strong><span class="muted">${esc(configError)}</span></div></div>` : ''}
     ${state.data && state.data.sample ? `<div class="banner" style="--tone:var(--warning)">${icon('info')}
       <div class="banner-body"><strong>กำลังแสดงข้อมูลตัวอย่าง</strong><span class="muted">รายการทั้งหมดเป็นข้อมูลสมมติเพื่อสาธิตการทำงาน แก้ไขเป็นข้อมูลจริงได้ที่ <a href="#/admin">จัดการข้อมูล</a> หรือไฟล์ <code>data/competitions.json</code> บน GitHub</span></div></div>` : ''}
     ${installCard()}

@@ -1,6 +1,18 @@
 // ชั้นข้อมูล Firebase: Firestore (ข้อมูลการแข่งขันแบบเรียลไทม์ + ออฟไลน์), Auth (ผู้ดูแล), Cloud Messaging (push)
 // SDK โหลดจาก CDN ของ Firebase เฉพาะเมื่อตั้งค่าไว้แล้วเท่านั้น
-import config from './firebase-config.js';
+
+// โหลดไฟล์ตั้งค่าแบบทนต่อความผิดพลาด — ถ้าไฟล์ผิดรูปแบบ แอปยังเปิดได้ (ใช้ข้อมูลตัวอย่าง) และแสดงคำแนะนำ
+let config = {};
+export let configError = '';
+try {
+  const mod = await import('./firebase-config.js');
+  config = mod.default || mod.firebaseConfig || {};
+  if (!mod.default && !mod.firebaseConfig) {
+    configError = 'ไฟล์ js/firebase-config.js ต้องขึ้นต้นด้วย "export default {" (ไม่ใช่ "const firebaseConfig = {") — แก้เฉพาะค่าในเครื่องหมาย "..." แล้วคงโครงไฟล์เดิมไว้';
+  }
+} catch (e) {
+  configError = `อ่านไฟล์ js/firebase-config.js ไม่ได้ (${e.message}) — ตรวจเครื่องหมาย , " { } ในไฟล์`;
+}
 
 const C = self.RoboCore;
 const SDK_VERSION = '13.3.0';

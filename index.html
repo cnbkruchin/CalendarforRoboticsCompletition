@@ -71,6 +71,18 @@
   <div class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
   <div class="tooltip" role="tooltip" id="tooltip" hidden></div>
 
+  <script>
+    // หากแอปเริ่มทำงานไม่ได้ภายใน 15 วินาที ให้แสดงข้อความแทนหน้าว่าง
+    setTimeout(function () {
+      var v = document.getElementById('view');
+      if (v && v.getAttribute('aria-busy') === 'true') {
+        v.setAttribute('aria-busy', 'false');
+        v.innerHTML = '<div class="page"><div class="card"><div class="empty"><strong>เปิดแอปไม่สำเร็จ</strong>' +
+          '<p>ลองรีเฟรชหน้านี้ หากยังไม่ได้ อาจมีไฟล์ในเว็บไซต์ผิดรูปแบบ (เช่น js/firebase-config.js)</p>' +
+          '<button class="btn btn-primary" type="button" onclick="location.reload()">รีเฟรช</button></div></div></div>';
+      }
+    }, 15000);
+  </script>
   <noscript>
     <p style="padding:24px;font-family:sans-serif">กรุณาเปิดใช้งาน JavaScript เพื่อใช้งานแอปพลิเคชันนี้</p>
   </noscript>
