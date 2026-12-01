@@ -17,5 +17,5 @@ const data = projectId
   })
   : JSON.parse(readFileSync('data/competitions.json', 'utf8'));
 const list = C.normalize(data).competitions;
-writeFileSync(out, C.buildICS(list, { siteUrl, name: data.title || 'ปฏิทินการแข่งขันหุ่นยนต์' }));
+writeFileSync(out, C.buildICS(list, { siteUrl, name: data.title || 'Cwk Calendar Robotics Competitions' }));
 console.log(`✓ เขียน ${out} (${list.length} รายการ จาก${projectId ? ` Firestore: ${projectId}` : ' data/competitions.json'})`);

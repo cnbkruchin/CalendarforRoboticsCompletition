@@ -758,7 +758,7 @@ export function renderAdmin(el, params) {
     const { _source, ...rest } = d;
     const out = clean({ $schema: './schema.json', ...rest, competitions: d.competitions.map((c) => C.stripInternal(c)) });
     out.competitions = out.competitions || [];
-    download(`robocal-backup-${C.dateKey(now)}.json`, `${JSON.stringify(out, null, 2)}\n`, 'application/json');
+    download(`cwk-calendar-backup-${C.dateKey(now)}.json`, `${JSON.stringify(out, null, 2)}\n`, 'application/json');
   });
 
   // ----- เข้าสู่ระบบ / สร้างบัญชี -----

@@ -208,7 +208,7 @@ function installCard() {
     : 'ติดตั้งลงหน้าจอหลักเพื่อเปิดได้เร็ว ใช้งานออฟไลน์ และรับการแจ้งเตือน';
   return `<div class="banner" style="--tone:var(--brand)">
     ${icon('phone')}
-    <div class="banner-body"><strong>ติดตั้ง RoboCal เป็นแอป</strong><span class="muted">${esc(text)}</span></div>
+    <div class="banner-body"><strong>ติดตั้ง Cwk Calendar เป็นแอป</strong><span class="muted">${esc(text)}</span></div>
     <div class="row">
       <button class="btn btn-primary btn-sm" type="button" data-action="install" hidden></button>
       <button class="icon-btn" type="button" data-action="dismiss-install" aria-label="ปิดคำแนะนำการติดตั้ง">${icon('x')}</button>

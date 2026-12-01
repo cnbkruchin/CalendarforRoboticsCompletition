@@ -127,7 +127,7 @@ export async function check() {
 }
 
 export async function test() {
-  return show('ทดสอบการแจ้งเตือน · RoboCal', {
+  return show('ทดสอบการแจ้งเตือน · Cwk Calendar', {
     body: 'การแจ้งเตือนบนอุปกรณ์นี้ทำงานปกติ ✅',
     tag: 'robocal-test',
     icon: './icons/icon-192.png',

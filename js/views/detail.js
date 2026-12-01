@@ -66,7 +66,7 @@ export function renderDetail(el, params, id) {
   const gcal = C.googleCalendarUrl(c, siteUrl());
   const contact = c.contact || {};
   const regUrl = c.registration && c.registration.url;
-  document.title = `${c.name} · RoboCal`;
+  document.title = `${c.name} · Cwk Calendar`;
 
   const contactHtml = [
     contact.phone && `<a href="tel:${esc(contact.phone.replace(/[^\d+]/g, ''))}">${esc(contact.phone)}</a>`,

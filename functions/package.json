@@ -1,5 +1,5 @@
 {
-  "name": "robocal-functions",
+  "name": "cwk-calendar-functions",
   "private": true,
   "description": "ส่งแจ้งเตือน push ตามกำหนดการ และให้บริการไฟล์ปฏิทิน .ics จากข้อมูลใน Firestore",
   "main": "index.js",

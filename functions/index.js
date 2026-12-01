@@ -1,4 +1,4 @@
-// Cloud Functions ของ RoboCal (ต้องใช้แผน Blaze) — deploy: firebase deploy --only functions
+// Cloud Functions ของ Cwk Calendar Robotics Competitions (ต้องใช้แผน Blaze) — deploy: firebase deploy --only functions
 //   dailyReminders : ทุกวัน 08:00 น. (เวลาไทย) ส่งแจ้งเตือน push ใกล้ปิดรับสมัคร / ใกล้วันแข่ง / เลยกำหนด
 //   calendar       : URL ไฟล์ปฏิทิน .ics สำหรับ "สมัครรับปฏิทิน" (อัปเดตตามข้อมูลล่าสุดเสมอ)
 // ตั้งค่า SITE_URL (URL ของเว็บแอป) ได้ตอน deploy ครั้งแรก หรือในไฟล์ functions/.env
@@ -35,7 +35,7 @@ exports.dailyReminders = onSchedule(
 exports.calendar = onRequest({ region: REGION, cors: true }, async (req, res) => {
   const ics = await buildCalendar({ db: getFirestore(), siteUrl: SITE_URL.value() });
   res.set('Content-Type', 'text/calendar; charset=utf-8');
-  res.set('Content-Disposition', 'inline; filename="robocal.ics"');
+  res.set('Content-Disposition', 'inline; filename="cwk-calendar.ics"');
   res.set('Cache-Control', 'public, max-age=900');
   res.status(200).send(ics);
 });

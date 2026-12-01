@@ -1,5 +1,5 @@
 {
-  "name": "robocal",
+  "name": "cwk-calendar-robotics-competitions",
   "version": "2.0.0",
   "private": true,
   "description": "ปฏิทินและแดชบอร์ดการแข่งขันหุ่นยนต์ (PWA) — ฐานข้อมูล Firebase Firestore",

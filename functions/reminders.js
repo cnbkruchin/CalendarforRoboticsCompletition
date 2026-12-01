@@ -93,7 +93,7 @@ async function sendReminders({ db, messaging, siteUrl = '', now = new Date(), dr
 
 async function buildCalendar({ db, siteUrl = '' }) {
   const data = await loadData(db);
-  return C.buildICS(data.competitions, { siteUrl, name: data.title || 'ปฏิทินการแข่งขันหุ่นยนต์' });
+  return C.buildICS(data.competitions, { siteUrl, name: data.title || 'Cwk Calendar Robotics Competitions' });
 }
 
 module.exports = { sendReminders, buildCalendar, loadData };

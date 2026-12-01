@@ -1,5 +1,5 @@
 /*!
- * RoboCal core — ตรรกะกลางที่ใช้ร่วมกันระหว่าง หน้าเว็บ / Service Worker / สคริปต์ Node
+ * Cwk Calendar Robotics Competitions — core: ตรรกะกลางที่ใช้ร่วมกันระหว่าง หน้าเว็บ / Service Worker / สคริปต์ Node
  * (เป็น classic script เพื่อให้ Service Worker โหลดผ่าน importScripts ได้ในทุกเบราว์เซอร์)
  * ผลลัพธ์อยู่ที่ globalThis.RoboCore
  */
@@ -552,9 +552,9 @@
   function buildICS(list, opts) {
     opts = opts || {};
     const lines = [
-      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//RoboCal//Robotics Competition Calendar//TH',
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cwk Calendar//Robotics Competitions//TH',
       'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-      `X-WR-CALNAME:${icsEscape(opts.name || 'ปฏิทินการแข่งขันหุ่นยนต์')}`,
+      `X-WR-CALNAME:${icsEscape(opts.name || 'Cwk Calendar Robotics Competitions')}`,
       'X-WR-TIMEZONE:Asia/Bangkok', 'REFRESH-INTERVAL;VALUE=DURATION:PT12H', 'X-PUBLISHED-TTL:PT12H',
     ];
     for (const c of list || []) lines.push(...icsEventsFor(c, opts));

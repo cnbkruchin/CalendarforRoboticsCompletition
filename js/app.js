@@ -81,7 +81,7 @@ function route() {
     const out = hit[1](host, params, m[1]);
     if (out && out.catch) out.catch(showError);
   } catch (err) { showError(err); }
-  if (!/^\/event\//.test(path)) document.title = `${hit[2]} · RoboCal`;
+  if (!/^\/event\//.test(path)) document.title = `${hit[2]} · Cwk Calendar`;
   if (keepScroll) window.scrollTo(0, y);
   else {
     window.scrollTo(0, 0);
@@ -139,7 +139,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'ics-all':
-      download('robocal-all.ics', C.buildICS(state.list.filter((c) => C.getStatus(c).key !== 'finished'), opts), 'text/calendar');
+      download('cwk-calendar-all.ics', C.buildICS(state.list.filter((c) => C.getStatus(c).key !== 'finished'), opts), 'text/calendar');
       break;
     case 'ics-month': {
       const [y, m] = el.dataset.m.split('-').map(Number);
@@ -149,13 +149,13 @@ document.addEventListener('click', async (e) => {
         return (t.start <= en && t.end >= s) || (t.regClose && t.regClose >= s && t.regClose <= en);
       });
       if (!list.length) { toast('ไม่มีรายการในเดือนนี้'); break; }
-      download(`robocal-${el.dataset.m}.ics`, C.buildICS(list, opts), 'text/calendar');
+      download(`cwk-calendar-${el.dataset.m}.ics`, C.buildICS(list, opts), 'text/calendar');
       break;
     }
     case 'ics-filtered': {
       const list = view.firstElementChild && view.firstElementChild.__filtered;
       if (!list || !list.length) { toast('ไม่มีรายการให้ส่งออก'); break; }
-      download('robocal-selected.ics', C.buildICS(list, opts), 'text/calendar');
+      download('cwk-calendar-selected.ics', C.buildICS(list, opts), 'text/calendar');
       break;
     }
     case 'share': { const c = byId(el.dataset.id); if (c) share(c); break; }
@@ -198,7 +198,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
   deferredPrompt = e;
   syncInstallButtons();
 });
-window.addEventListener('appinstalled', () => { deferredPrompt = null; syncInstallButtons(); toast('ติดตั้ง RoboCal แล้ว', { tone: 'success' }); });
+window.addEventListener('appinstalled', () => { deferredPrompt = null; syncInstallButtons(); toast('ติดตั้ง Cwk Calendar แล้ว', { tone: 'success' }); });
 function syncInstallButtons() {
   document.querySelectorAll('[data-action="install"]').forEach((b) => {
     b.hidden = !deferredPrompt;
