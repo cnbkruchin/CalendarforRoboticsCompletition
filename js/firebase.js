@@ -86,9 +86,12 @@ export async function watchData(onData, onError) {
   let meta = {};
   let compsFromCache = true;
   const emit = () => { if (comps) onData({ ...meta, competitions: comps }, { fromCache: compsFromCache }); };
-  const u1 = fs.onSnapshot(fs.collection(db, 'competitions'), (snap) => {
+  // includeMetadataChanges: รู้ได้เมื่อข้อมูลจากแคชได้รับการยืนยันจากเซิร์ฟเวอร์แล้ว (แม้ข้อมูลไม่เปลี่ยน)
+  const u1 = fs.onSnapshot(fs.collection(db, 'competitions'), { includeMetadataChanges: true }, (snap) => {
     // ครั้งแรกที่เปิดแอปแคชยังว่าง — รอข้อมูลจากเซิร์ฟเวอร์ก่อน จะได้ไม่แสดงหน้าว่างชั่วขณะ
     if (snap.metadata.fromCache && snap.empty && comps === null) return;
+    // ข้ามการแจ้งที่เปลี่ยนแค่สถานะการบันทึก (ไม่มีข้อมูลใหม่ และสถานะออนไลน์เท่าเดิม)
+    if (comps !== null && !snap.docChanges().length && snap.metadata.fromCache === compsFromCache) return;
     comps = snap.docs.map(withId);
     compsFromCache = snap.metadata.fromCache;
     emit();
@@ -161,9 +164,10 @@ const normProfile = (snap) => {
   return {
     uid: snap.id, email: d.email || '', name: d.name || '', role: d.role || 'owner',
     competitions: Array.isArray(d.competitions) ? d.competitions : [], active: d.active !== false,
-    addedBy: d.addedBy || '', updatedBy: d.updatedBy || '',
+    addedBy: d.addedBy || '', updatedBy: d.updatedBy || '', tempPassword: d.tempPassword === true,
   };
 };
+const emailKey = (e) => String(e || '').trim().toLowerCase();
 
 export function currentUser() { return auth ? auth.currentUser : null; }
 
@@ -198,8 +202,16 @@ export async function cancelRequest() {
 // สำหรับ owner/admin: รายชื่อผู้ดูแลและคำขอที่รออนุมัติ (เรียลไทม์)
 export async function watchTeam(cb, onError) {
   await init();
-  let staff = null, requests = null;
-  const emit = () => { if (staff && requests) cb({ staff, requests }); };
+  let staff = null, requests = null, invites = null;
+  const emit = () => { if (staff && requests && invites) cb({ staff, requests, invites }); };
+  const u3 = fs.onSnapshot(fs.collection(db, 'invites'), (snap) => {
+    invites = snap.docs.map((d) => {
+      const r = d.data();
+      return { email: d.id, name: r.name || '', role: r.role, competitions: r.competitions || [], invitedBy: r.invitedBy || '',
+        createdAt: r.createdAt && r.createdAt.toMillis ? r.createdAt.toMillis() : null };
+    }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    emit();
+  }, onError);
   const u1 = fs.onSnapshot(fs.collection(db, 'admins'), (snap) => { staff = snap.docs.map(normProfile); emit(); }, onError);
   const u2 = fs.onSnapshot(fs.collection(db, 'accessRequests'), (snap) => {
     requests = snap.docs.map((d) => {
@@ -209,7 +221,7 @@ export async function watchTeam(cb, onError) {
     }).sort((a, b) => (a.requestedAt || 0) - (b.requestedAt || 0));
     emit();
   }, onError);
-  return () => { u1(); u2(); };
+  return () => { u1(); u2(); u3(); };
 }
 
 function staffData(p) {
@@ -219,6 +231,7 @@ function staffData(p) {
     active: p.active !== false, ...stamp(),
   };
   if (p.addedBy) out.addedBy = p.addedBy;
+  if (p.tempPassword) out.tempPassword = true;
   return out;
 }
 export async function saveStaff(uid, profile) {
@@ -237,6 +250,111 @@ export async function approveRequest(uid, profile) {
   batch.delete(fs.doc(db, 'accessRequests', uid));
   await batch.commit();
 }
+/* ---------- เพิ่มผู้ดูแลด้วยอีเมล (ไม่ต้องใช้ UID) ---------- */
+
+// รหัสผ่านชั่วคราวที่อ่านง่าย (ไม่มีตัวที่สับสน เช่น 0/O, 1/l)
+export function generatePassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const r = crypto.getRandomValues(new Uint32Array(12));
+  const s = Array.from(r, (x) => chars[x % chars.length]).join('');
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
+}
+
+// Auth แยกอีกชุด สำหรับสร้างบัญชีให้ผู้อื่น โดยผู้ใช้ปัจจุบันไม่ถูกออกจากระบบ
+let creatorAuth = null;
+async function getCreatorAuth() {
+  await initAuth();
+  if (!creatorAuth) {
+    const appMod = await import(`${CDN}/firebase-app.js`);
+    const app2 = appMod.initializeApp(appOptions(), 'staff-creator');
+    creatorAuth = au.initializeAuth(app2, { persistence: au.inMemoryPersistence });
+    if (emu) au.connectAuthEmulator(creatorAuth, emu.auth, { disableWarnings: true });
+  }
+  return creatorAuth;
+}
+
+/**
+ * สร้างบัญชีใหม่ + กำหนดสิทธิ์ทันที (UID สร้างอัตโนมัติโดย Firebase)
+ * คืนค่า { uid, password } — รหัสผ่านไม่ถูกบันทึกที่ใด ต้องส่งให้ผู้ใช้เอง
+ */
+export async function createStaffAccount({ email, name, role, competitions }) {
+  const a2 = await getCreatorAuth();
+  const password = generatePassword();
+  const cred = await au.createUserWithEmailAndPassword(a2, emailKey(email), password);
+  const uid = cred.user.uid;
+  if (name) { try { await au.updateProfile(cred.user, { displayName: name }); } catch (e) { /* ไม่สำคัญ */ } }
+  await au.signOut(a2);
+  const me = auth.currentUser;
+  await fs.setDoc(fs.doc(db, 'admins', uid), staffData({
+    email: emailKey(email), name, role, competitions, active: true, tempPassword: true, addedBy: me.email || me.uid,
+  }));
+  return { uid, password };
+}
+
+export async function createInvite({ email, name, role, competitions }) {
+  await initAuth();
+  const me = auth.currentUser;
+  await fs.setDoc(fs.doc(db, 'invites', emailKey(email)), {
+    email: emailKey(email), name: name || '', role,
+    competitions: role === 'organizer' ? (competitions || []) : [],
+    invitedBy: me.email || me.uid, createdAt: fs.serverTimestamp(),
+  });
+}
+export async function cancelInvite(email) {
+  await initAuth();
+  await fs.deleteDoc(fs.doc(db, 'invites', emailKey(email)));
+}
+
+// คำเชิญสำหรับอีเมลของผู้ใช้ที่เข้าสู่ระบบอยู่ (ถ้ามี)
+export async function getMyInvite() {
+  await initAuth();
+  const u = auth.currentUser;
+  if (!u || !u.email) return null;
+  try {
+    const snap = await fs.getDoc(fs.doc(db, 'invites', emailKey(u.email)));
+    return snap.exists() ? snap.data() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// รับสิทธิ์ตามคำเชิญ (ต้องยืนยันอีเมลแล้ว — บัญชี Google ยืนยันให้อัตโนมัติ)
+export async function claimInvite() {
+  await initAuth();
+  const u = auth.currentUser;
+  const inv = await getMyInvite();
+  if (!inv) return false;
+  const batch = fs.writeBatch(db);
+  batch.set(fs.doc(db, 'admins', u.uid), {
+    email: emailKey(u.email), name: inv.name || u.displayName || '', role: inv.role,
+    competitions: inv.competitions || [], active: true, addedBy: inv.invitedBy || '', ...stamp(),
+  });
+  batch.delete(fs.doc(db, 'invites', emailKey(u.email)));
+  await batch.commit();
+  return inv.role;
+}
+
+export async function sendVerification() {
+  await initAuth();
+  await au.sendEmailVerification(auth.currentUser);
+}
+// โหลดสถานะบัญชีใหม่ (เช่น หลังกดลิงก์ยืนยันอีเมล)
+export async function refreshUser() {
+  await initAuth();
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true);
+  return auth.currentUser;
+}
+export const hasPasswordLogin = (u) => !!u && (u.providerData || []).some((p) => p.providerId === 'password');
+
+export async function changePassword(current, next) {
+  await initAuth();
+  const u = auth.currentUser;
+  await au.reauthenticateWithCredential(u, au.EmailAuthProvider.credential(u.email, current));
+  await au.updatePassword(u, next);
+  try { await fs.updateDoc(fs.doc(db, 'admins', u.uid), { tempPassword: false }); } catch (e) { /* ไม่ใช่ผู้ดูแล หรือไม่มีป้าย */ }
+}
+
 export async function rejectRequest(uid) {
   await initAuth();
   await fs.deleteDoc(fs.doc(db, 'accessRequests', uid));
@@ -259,6 +377,8 @@ export function authErrorText(err) {
     'auth/unauthorized-domain': 'โดเมนนี้ยังไม่ได้รับอนุญาต — เพิ่มใน Firebase Console → Authentication → Settings → Authorized domains',
     'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้',
     'auth/email-already-in-use': 'อีเมลนี้มีบัญชีอยู่แล้ว — กด “เข้าสู่ระบบ” แทน',
+    'auth/requires-recent-login': 'เพื่อความปลอดภัย กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อนเปลี่ยนรหัสผ่าน',
+    'auth/missing-email': 'กรุณากรอกอีเมล',
     'auth/weak-password': 'รหัสผ่านต้องยาวอย่างน้อย 6 ตัวอักษร',
     'auth/admin-restricted-operation': 'ระบบปิดการสมัครบัญชีเอง — ให้เจ้าของระบบสร้างบัญชีใน Firebase Console',
     'permission-denied': 'ไม่มีสิทธิ์เขียนข้อมูล — บัญชีนี้ยังไม่ได้เป็นผู้ดูแล หรือยังไม่ได้ deploy firestore.rules',

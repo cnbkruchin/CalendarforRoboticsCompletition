@@ -62,7 +62,14 @@ let lastPath = null;
 function route() {
   const { path, params } = parseHash();
   const openDialog = document.querySelector('dialog[open]');
-  if (openDialog) return; // อย่าวาดหน้าใหม่ขณะแก้ไขข้อมูลในหน้าต่าง
+  if (openDialog) {
+    // อย่าวาดหน้าใหม่ขณะแก้ไขข้อมูลในหน้าต่าง — วาดให้ทันทีหลังปิดหน้าต่าง
+    if (!openDialog.__routePending) {
+      openDialog.__routePending = true;
+      openDialog.addEventListener('close', () => setTimeout(route, 0), { once: true });
+    }
+    return;
+  }
   renderNav();
   view.setAttribute('aria-busy', 'false');
   if (!state.loaded) return;

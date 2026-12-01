@@ -31,6 +31,12 @@ service cloud.firestore {
     function assigned(id) {
       return id in get(adminPath(request.auth.uid)).data.get('competitions', []);
     }
+    function lowRole(r) {
+      return r in ['editor', 'organizer'];
+    }
+    function myEmail() {
+      return signedIn() && request.auth.token.email is string ? request.auth.token.email.lower() : '';
+    }
     function canEdit(id) {
       return hasRole(['owner', 'admin', 'editor']) || (hasRole(['organizer']) && assigned(id));
     }
@@ -70,14 +76,29 @@ service cloud.firestore {
           && (!('competitions' in d) || (d.competitions is list && d.competitions.size() <= 200))
           && (!('active' in d) || d.active is bool);
       }
-      function lowRole(r) {
-        return r in ['editor', 'organizer'];
+      // รับสิทธิ์จากคำเชิญ: ต้องเป็นเจ้าของอีเมลที่ยืนยันแล้ว และได้ระดับ/รายการตามที่เชิญไว้เท่านั้น
+      function invitePath() {
+        return /databases/$(database)/documents/invites/$(myEmail());
+      }
+      function claimsInvite() {
+        return signedIn() && request.auth.uid == uid
+          && request.auth.token.email_verified == true
+          && myEmail() != ''
+          && exists(invitePath())
+          && request.resource.data.role == get(invitePath()).data.role
+          && request.resource.data.get('competitions', []) == get(invitePath()).data.get('competitions', [])
+          && request.resource.data.email == myEmail()
+          && request.resource.data.get('active', true) == true;
       }
       allow get: if signedIn() && (request.auth.uid == uid || hasRole(['owner', 'admin']));
       allow list: if hasRole(['owner', 'admin']);
       // owner เพิ่ม/แก้ไขได้ทุกระดับ · admin จัดการได้เฉพาะ editor/organizer
       allow create: if validAdmin()
-        && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(request.resource.data.role)));
+        && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(request.resource.data.role)) || claimsInvite());
+      // ผู้ใช้ปิดป้าย "รหัสผ่านชั่วคราว" ของตัวเองได้ หลังตั้งรหัสผ่านใหม่
+      allow update: if signedIn() && uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tempPassword'])
+        && request.resource.data.tempPassword == false;
       allow update: if validAdmin()
         && (hasRole(['owner'])
             || (hasRole(['admin']) && lowRole(resource.data.get('role', 'owner')) && lowRole(request.resource.data.role)))
@@ -87,6 +108,22 @@ service cloud.firestore {
                 && request.resource.data.get('active', true) == true));
       allow delete: if uid != request.auth.uid
         && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(resource.data.get('role', 'owner'))));
+    }
+
+    // คำเชิญผู้ดูแลด้วยอีเมล (doc id = อีเมลตัวพิมพ์เล็ก)
+    match /invites/{email} {
+      function validInvite() {
+        let d = request.resource.data;
+        return d.email == email
+          && d.role in ['owner', 'admin', 'editor', 'organizer']
+          && d.get('competitions', []) is list && d.get('competitions', []).size() <= 200
+          && d.keys().hasOnly(['email', 'name', 'role', 'competitions', 'invitedBy', 'createdAt']);
+      }
+      allow get: if hasRole(['owner', 'admin']) || (myEmail() != '' && myEmail() == email);
+      allow list: if hasRole(['owner', 'admin']);
+      allow create, update: if validInvite()
+        && (hasRole(['owner']) || (hasRole(['admin']) && lowRole(request.resource.data.role)));
+      allow delete: if hasRole(['owner', 'admin']) || (myEmail() != '' && myEmail() == email);
     }
 
     // คำขอสิทธิ์ผู้ดูแล: ผู้ใช้ที่เข้าสู่ระบบแล้วส่งคำขอของตัวเองได้ · owner/admin อนุมัติหรือปฏิเสธ

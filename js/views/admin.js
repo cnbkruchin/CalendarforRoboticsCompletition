@@ -1,7 +1,7 @@
 // หน้าจัดการข้อมูล: ผู้ดูแลหลายระดับ (เจ้าของระบบ / ผู้ดูแลระบบ / ผู้แก้ไขข้อมูล / ผู้ดูแลรายการ) แก้ไขข้อมูลใน Firestore ตามสิทธิ์
 import { state, SOURCE } from '../state.js';
 import { icon } from '../icons.js';
-import { esc, toast, download, empty, docHref } from '../ui.js';
+import { esc, toast, download, empty, docHref, siteUrl } from '../ui.js';
 import * as fb from '../firebase.js';
 
 const C = self.RoboCore;
@@ -382,6 +382,7 @@ const PERMS = [
 
 const session = {
   ready: false, listening: false, user: null, profile: null, request: null, error: null,
+  invite: null, inviteError: null, claiming: false,
   unsubs: [], team: null, teamUnsub: null, teamError: null, pendingRender: false,
 };
 const role = () => (session.profile && session.profile.active ? session.profile.role : '');
@@ -436,13 +437,17 @@ async function ensureAuthListener() {
       session.user = user;
       session.profile = null;
       session.request = null;
+      session.invite = null;
+      session.inviteError = null;
       if (!user) { session.ready = true; rerenderIfHere(); return; }
       session.ready = false;
       let gotProfile = false, gotRequest = false;
       const settle = () => {
         if (!gotProfile || !gotRequest) return;
+        const first = !session.ready;
         session.ready = true;
         if (!can('team')) stopTeam();
+        if (first && !session.profile) checkInvite(); // มีคำเชิญด้วยอีเมลนี้ไหม
         rerenderIfHere();
       };
       fb.watchProfile(user.uid, (p) => { session.profile = p; gotProfile = true; settle(); }).then((u) => session.unsubs.push(u));
@@ -455,6 +460,26 @@ async function ensureAuthListener() {
     session.error = err;
     rerenderIfHere();
   }
+}
+
+// รับสิทธิ์อัตโนมัติจากคำเชิญ (ถ้าอีเมลยืนยันแล้ว — บัญชี Google ยืนยันให้อยู่แล้ว)
+async function checkInvite() {
+  const u = session.user;
+  if (!u || session.profile || !u.email) { session.invite = null; return; }
+  session.invite = await fb.getMyInvite();
+  if (session.invite && u.emailVerified && !session.claiming) {
+    session.claiming = true;
+    session.inviteError = null;
+    try {
+      const r = await fb.claimInvite();
+      if (r) toast(`ได้รับสิทธิ์ “${(ROLES[r] || ROLES.editor).label}” แล้ว — ยินดีต้อนรับ`, { tone: 'success', duration: 6000 });
+    } catch (err) {
+      session.inviteError = err;
+    } finally {
+      session.claiming = false;
+    }
+  }
+  rerenderIfHere();
 }
 
 /* ---------- ส่วนต่าง ๆ ของหน้า ---------- */
@@ -496,8 +521,12 @@ function accountCard() {
       <div class="account-name"><strong id="acc-t">${esc((p && p.name) || u.displayName || u.email || 'ผู้ใช้')}</strong>
         <small>${esc(u.email || '')}</small></div>
       ${r ? roleBadge(r) : p && !p.active ? '<span class="role-badge u-overdue">' + icon('lock') + 'ถูกระงับ</span>' : '<span class="role-badge u-overdue">' + icon('users') + 'ผู้ใช้ทั่วไป</span>'}
+      ${fb.hasPasswordLogin(u) ? `<button class="btn btn-sm btn-ghost" type="button" data-change-pw>${icon('lock')}เปลี่ยนรหัสผ่าน</button>` : ''}
       <button class="btn btn-sm" type="button" data-signout>ออกจากระบบ</button>
     </div>
+    ${p && p.tempPassword ? `<div class="banner" style="--tone:var(--warning);margin-top:12px">${icon('alert')}
+      <div class="banner-body"><strong>คุณกำลังใช้รหัสผ่านชั่วคราวที่ระบบสร้างให้</strong><span class="muted">ตั้งรหัสผ่านใหม่ที่จำได้เอง เพื่อความปลอดภัยของบัญชี</span></div>
+      <button class="btn btn-primary btn-sm" type="button" data-change-pw>ตั้งรหัสผ่านใหม่</button></div>` : ''}
     ${perms}
   </section>`;
 }
@@ -508,6 +537,32 @@ function requestCard() {
   if (p && !p.active) {
     return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('lock')}<div class="banner-body">
       <strong>บัญชีผู้ดูแลนี้ถูกระงับชั่วคราว</strong><span class="muted">ติดต่อเจ้าของระบบหรือผู้ดูแลระบบเพื่อเปิดใช้งานอีกครั้ง</span></div></div></section>`;
+  }
+  const inv = session.invite;
+  if (inv) {
+    const R = ROLES[inv.role] || ROLES.editor;
+    if (u.emailVerified) {
+      return `<section class="card" aria-labelledby="inv-t">
+        <div class="card-head"><h2 id="inv-t">${icon('users')}คำเชิญเป็น “${esc(R.label)}”</h2>${roleBadge(inv.role)}</div>
+        ${session.inviteError
+          ? `<div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>รับสิทธิ์ไม่สำเร็จ</strong><span>${esc(fb.authErrorText(session.inviteError))}</span></div>
+             <button class="btn btn-sm" type="button" data-claim>ลองอีกครั้ง</button></div>`
+          : `<div class="empty">${icon('refresh', 'spin')}<strong>กำลังรับสิทธิ์…</strong></div>`}
+      </section>`;
+    }
+    return `<section class="card u-info" aria-labelledby="inv-t" style="border-top:4px solid var(--u)">
+      <div class="card-head"><h2 id="inv-t">${icon('mail')}คุณได้รับเชิญเป็น “${esc(R.label)}”</h2>${roleBadge(inv.role)}</div>
+      <p class="muted">เชิญโดย ${esc(inv.invitedBy || 'ผู้ดูแลระบบ')} · ยืนยันว่าเป็นเจ้าของอีเมล <b>${esc(u.email)}</b> เพื่อรับสิทธิ์</p>
+      <ol class="steps-howto" style="margin:12px 0">
+        <li>กด “ส่งลิงก์ยืนยันอีเมล” แล้วเปิดอีเมล (ดูในกล่องจดหมายขยะด้วย)</li>
+        <li>กดลิงก์ในอีเมล แล้วกลับมาที่หน้านี้ กด “ยืนยันแล้ว — รับสิทธิ์”</li>
+      </ol>
+      <div class="row">
+        <button class="btn" type="button" data-send-verify>${icon('mail')}ส่งลิงก์ยืนยันอีเมล</button>
+        <button class="btn btn-primary" type="button" data-verified>${icon('check')}ยืนยันแล้ว — รับสิทธิ์</button>
+      </div>
+      <p class="small subtle" style="margin-top:10px">หรือออกจากระบบ แล้วเข้าสู่ระบบด้วย Google ที่ใช้อีเมลเดียวกัน — ได้สิทธิ์ทันทีไม่ต้องยืนยัน</p>
+    </section>`;
   }
   const r = session.request;
   if (r) {
@@ -527,10 +582,7 @@ function requestCard() {
       <div class="row"><button class="btn btn-primary" type="submit">${icon('users')}ส่งคำขอสิทธิ์ผู้ดูแล</button></div>
       <div data-req-msg></div>
     </form>
-    <details style="margin-top:14px"><summary class="small muted">ช่องทางอื่น: ให้เจ้าของระบบเพิ่มด้วย UID</summary>
-      <p class="small" style="margin-top:8px">UID ของคุณ: <code>${esc(u.uid)}</code>
-        <button class="btn btn-sm btn-ghost" type="button" data-action="copy" data-text="${esc(u.uid)}">${icon('copy')}คัดลอก</button></p>
-    </details>
+    <p class="small subtle" style="margin-top:12px">หรือแจ้งอีเมล <b>${esc(u.email || '')}</b> ให้เจ้าของระบบ “เพิ่มผู้ดูแล → เชิญด้วยอีเมล” ก็ได้</p>
   </section>`;
 }
 
@@ -604,7 +656,7 @@ function teamPanel() {
     return `<section class="card"><div class="banner" style="--tone:var(--critical)">${icon('alertCircle')}<div class="banner-body"><strong>โหลดรายชื่อผู้ดูแลไม่ได้</strong><span>${esc(fb.authErrorText(session.teamError))} — ตรวจว่าได้ Publish firestore.rules รุ่นล่าสุดแล้ว</span></div></div></section>`;
   }
   if (!session.team) return `<section class="card"><div class="empty">${icon('refresh', 'spin')}<strong>กำลังโหลดรายชื่อผู้ดูแล…</strong></div></section>`;
-  const { staff, requests } = session.team;
+  const { staff, requests, invites } = session.team;
   const me = session.user.uid;
   const sorted = staff.slice().sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || (a.name || a.email).localeCompare(b.name || b.email, 'th'));
   const reqHtml = requests.length ? `<section class="card u-warning req-card" aria-labelledby="rq-t">
@@ -637,28 +689,127 @@ function teamPanel() {
         : `<span class="small subtle" title="${p.uid === me ? 'ไม่สามารถแก้ไขสิทธิ์ของตัวเองได้' : 'ต้องเป็นเจ้าของระบบจึงจัดการระดับนี้ได้'}">${icon('lock')}</span>`}</div>
     </div>`).join('')}</div>
   </section>`;
-  const addHtml = `<section class="card" aria-labelledby="add-t">
-    <details><summary class="card-head" style="margin:0;cursor:pointer"><h2 id="add-t">${icon('plus')}เพิ่มผู้ดูแลด้วย UID</h2></summary>
-      <form class="stack" data-add-staff style="margin-top:14px">
-        <p class="small muted">ใช้เมื่อผู้ใช้ไม่ได้ส่งคำขอผ่านแอป — ให้ผู้ใช้เข้าสู่ระบบหนึ่งครั้งแล้วส่ง UID ที่แสดงในหน้านี้มาให้</p>
-        <div class="form-grid">
-          <label class="field"><span>UID <span class="req">*</span></span><input type="text" name="uid" required autocomplete="off" spellcheck="false"></label>
-          <label class="field"><span>อีเมล</span><input type="email" name="email" autocomplete="off"></label>
-          <label class="field"><span>ชื่อ</span><input type="text" name="name" autocomplete="off"></label>
-          <label class="field"><span>ระดับสิทธิ์</span><select name="role" data-role-select>${roleOptions('editor')}</select></label>
-        </div>
-        <div data-role-picker hidden>${compPicker([])}</div>
-        <div class="row"><button class="btn btn-primary" type="submit">${icon('plus')}เพิ่มผู้ดูแล</button></div>
-      </form>
-    </details>
+  const addHtml = `<section class="card add-staff" aria-labelledby="add-t">
+    <div class="card-head"><h2 id="add-t">${icon('plus')}เพิ่มผู้ดูแล</h2></div>
+    <p class="card-sub">กรอกอีเมลและเลือกระดับ — ระบบสร้างบัญชี (UID) ให้อัตโนมัติ ไม่ต้องคัดลอกรหัสใด ๆ</p>
+    <form class="stack" data-add-staff novalidate>
+      <div class="form-grid">
+        <label class="field"><span>อีเมล <span class="req">*</span></span><input type="email" name="email" required autocomplete="off" placeholder="teacher@school.ac.th"></label>
+        <label class="field"><span>ชื่อ–นามสกุล</span><input type="text" name="name" autocomplete="off" placeholder="เช่น ครูสมศรี ใจดี"></label>
+        <label class="field"><span>ระดับสิทธิ์</span><select name="role" data-role-select>${roleOptions('editor')}</select></label>
+      </div>
+      <div data-role-picker hidden><p class="field" style="margin-bottom:6px"><span>รายการที่มอบหมายให้ดูแล</span></p>${compPicker([])}</div>
+      <fieldset class="method"><legend>วิธีเพิ่ม</legend>
+        <label class="radio-card"><input type="radio" name="method" value="create" checked>
+          <span><strong>${icon('users')}สร้างบัญชีให้ พร้อมรหัสผ่านอัตโนมัติ <em>แนะนำ</em></strong>
+          <small>ระบบสร้างบัญชีให้ทันที แล้วแสดงข้อความเข้าใช้งาน (อีเมล + รหัสผ่านชั่วคราว) ให้คัดลอกหรือแชร์ทาง LINE</small></span></label>
+        <label class="radio-card"><input type="radio" name="method" value="invite">
+          <span><strong>${icon('mail')}เชิญด้วยอีเมล</strong>
+          <small>สำหรับผู้ที่ใช้บัญชี Google หรือมีบัญชีอยู่แล้ว — เมื่อเข้าสู่ระบบด้วยอีเมลนี้จะได้สิทธิ์ทันที</small></span></label>
+      </fieldset>
+      <div class="row"><button class="btn btn-primary" type="submit" data-add-submit>${icon('plus')}เพิ่มผู้ดูแล</button></div>
+      <div data-add-msg></div>
+    </form>
   </section>`;
+  const invHtml = invites.length ? `<section class="card" aria-labelledby="iv-t">
+    <div class="card-head"><h2 id="iv-t">${icon('mail')}คำเชิญที่รอเข้าสู่ระบบ (${invites.length})</h2></div>
+    <div class="staff-list">${invites.map((v) => `<div class="staff-item">
+      <span class="avatar u-${ROLES[v.role] ? ROLES[v.role].u : 'info'}" aria-hidden="true">${initial(v)}</span>
+      <div class="staff-main"><strong>${esc(v.name || v.email)}</strong><small>${esc(v.email)} · เชิญโดย ${esc(v.invitedBy)}${v.createdAt ? ` · ${esc(fmtWhen(v.createdAt))}` : ''}</small>
+        ${v.role === 'organizer' ? `<small>ดูแล ${v.competitions.length} รายการ</small>` : ''}</div>
+      ${roleBadge(v.role)}
+      <div class="acts">${manageable().includes(v.role)
+        ? `<button class="icon-btn btn-danger" type="button" data-invite-cancel="${esc(v.email)}" aria-label="ยกเลิกคำเชิญ ${esc(v.email)}">${icon('x')}</button>` : icon('lock')}</div>
+    </div>`).join('')}</div>
+  </section>` : '';
   const matrix = `<section class="card" aria-labelledby="mx-t">
     <div class="card-head"><h2 id="mx-t">${icon('layers')}ระดับสิทธิ์ผู้ดูแล</h2></div>
     <div class="role-cards">${ROLE_ORDER.map((r) => `<div class="role-card u-${ROLES[r].u}">${roleBadge(r)}<p>${esc(ROLES[r].desc)}</p></div>`).join('')}</div>
     <div class="table-wrap"><table class="data role-matrix"><thead><tr><th>สิทธิ์</th>${ROLE_ORDER.map((r) => `<th class="num">${esc(ROLES[r].label)}</th>`).join('')}</tr></thead>
       <tbody>${PERMS.map(([, label, roles]) => `<tr><td>${esc(label)}</td>${ROLE_ORDER.map((r) => `<td class="num">${roles.includes(r) ? `<span class="yes">${icon('checkMark')}</span>` : '<span class="no">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   </section>`;
-  return reqHtml + staffHtml + addHtml + matrix;
+  return reqHtml + addHtml + staffHtml + invHtml + matrix;
+}
+
+// ข้อความเข้าใช้งานสำหรับส่งให้ผู้ดูแลคนใหม่ (LINE / อีเมล)
+function accessMessage({ email, name, role, password }) {
+  const R = ROLES[role] || ROLES.editor;
+  const url = `${siteUrl()}#/admin`;
+  return [
+    `สวัสดีครับ/ค่ะ${name ? ` ${name}` : ''}`,
+    `คุณได้รับสิทธิ์ “${R.label}” ในระบบ Cwk Calendar Robotics Competitions`,
+    '',
+    `เข้าใช้งาน: ${url}`,
+    `อีเมล: ${email}`,
+    password ? `รหัสผ่านชั่วคราว: ${password}` : 'เข้าสู่ระบบด้วยอีเมลนี้ (หรือบัญชี Google ของอีเมลนี้) แล้วจะได้รับสิทธิ์ทันที',
+    '',
+    password ? 'เข้าสู่ระบบแล้วกด “ตั้งรหัสผ่านใหม่” เพื่อเปลี่ยนเป็นรหัสผ่านของคุณเอง' : 'ถ้าสมัครด้วยอีเมล/รหัสผ่าน ระบบจะให้ยืนยันอีเมลก่อนหนึ่งครั้ง',
+  ].join('\n');
+}
+
+function openResultDialog({ title, note, message }) {
+  const dlg = document.createElement('dialog');
+  dlg.setAttribute('aria-label', title);
+  dlg.style.maxWidth = '560px';
+  dlg.innerHTML = `<div class="dialog-head"><h2>${icon('check')} ${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="ปิด">${icon('x')}</button></div>
+    <div class="dialog-body">
+      ${note ? `<div class="banner" style="--tone:var(--warning)">${icon('info')}<div class="banner-body"><span>${esc(note)}</span></div></div>` : ''}
+      <pre class="cred-box" data-msg>${esc(message)}</pre>
+      <div class="row">
+        <button class="btn btn-primary" type="button" data-copy>${icon('copy')}คัดลอกข้อความ</button>
+        ${navigator.share ? `<button class="btn" type="button" data-share>${icon('share')}แชร์ (LINE / อีเมล)</button>` : ''}
+      </div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn" data-close>เสร็จสิ้น</button></div>`;
+  document.body.appendChild(dlg);
+  const close = () => { dlg.close(); dlg.remove(); };
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dlg.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-close]')) close();
+    if (e.target.closest('[data-copy]')) {
+      try { await navigator.clipboard.writeText(message); toast('คัดลอกแล้ว — วางในแชท LINE หรืออีเมลได้เลย', { tone: 'success' }); }
+      catch (err) { const r = document.createRange(); r.selectNodeContents(dlg.querySelector('[data-msg]')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    }
+    if (e.target.closest('[data-share]')) { try { await navigator.share({ title, text: message }); } catch (err) { /* ยกเลิก */ } }
+  });
+  dlg.showModal();
+}
+
+function openPasswordDialog() {
+  const dlg = document.createElement('dialog');
+  dlg.setAttribute('aria-label', 'เปลี่ยนรหัสผ่าน');
+  dlg.style.maxWidth = '460px';
+  dlg.innerHTML = `<form method="dialog" novalidate>
+    <div class="dialog-head"><h2>${icon('lock')} ตั้งรหัสผ่านใหม่</h2><button type="button" class="icon-btn" data-close aria-label="ปิด">${icon('x')}</button></div>
+    <div class="dialog-body">
+      <label class="field"><span>รหัสผ่านปัจจุบัน (หรือรหัสผ่านชั่วคราว)</span><input type="password" name="current" autocomplete="current-password" required></label>
+      <label class="field"><span>รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)</span><input type="password" name="next" autocomplete="new-password" minlength="6" required></label>
+      <label class="field"><span>ยืนยันรหัสผ่านใหม่</span><input type="password" name="confirm" autocomplete="new-password" required></label>
+      <div data-errors></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn" data-close>ยกเลิก</button>
+      <button type="submit" class="btn btn-primary">${icon('checkMark')}บันทึกรหัสผ่าน</button></div>
+  </form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  const close = () => { dlg.close(); dlg.remove(); };
+  const err = (m) => { form.querySelector('[data-errors]').innerHTML = `<p class="small" style="color:var(--critical)">${esc(m)}</p>`; };
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dlg.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const next = String(f.get('next') || '');
+    if (next.length < 6) return err('รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัวอักษร');
+    if (next !== String(f.get('confirm') || '')) return err('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน');
+    try {
+      await fb.changePassword(String(f.get('current') || ''), next);
+      close();
+      toast('เปลี่ยนรหัสผ่านแล้ว', { tone: 'success' });
+    } catch (ex) { err(fb.authErrorText(ex)); }
+  });
+  dlg.showModal();
+  form.querySelector('[name=current]').focus();
 }
 
 function openStaffEditor(p) {
@@ -816,6 +967,24 @@ export function renderAdmin(el, params) {
   const cancelReq = el.querySelector('[data-cancel-req]');
   if (cancelReq) cancelReq.addEventListener('click', () => fb.cancelRequest().catch((err) => toast(fb.authErrorText(err), { tone: 'error' })));
 
+  el.querySelectorAll('[data-change-pw]').forEach((b) => b.addEventListener('click', openPasswordDialog));
+  const sendVerify = el.querySelector('[data-send-verify]');
+  if (sendVerify) sendVerify.addEventListener('click', async () => {
+    try { await fb.sendVerification(); toast('ส่งลิงก์ยืนยันไปที่อีเมลแล้ว', { tone: 'success', duration: 6000 }); }
+    catch (err) { toast(fb.authErrorText(err), { tone: 'error' }); }
+  });
+  const verified = el.querySelector('[data-verified]');
+  if (verified) verified.addEventListener('click', async () => {
+    try {
+      const u = await fb.refreshUser();
+      if (!u.emailVerified) { toast('ยังไม่ได้ยืนยันอีเมล — เปิดลิงก์ในอีเมลก่อน แล้วกดอีกครั้ง', { tone: 'error', duration: 6000 }); return; }
+      session.user = u;
+      checkInvite();
+    } catch (err) { toast(fb.authErrorText(err), { tone: 'error' }); }
+  });
+  const claimAgain = el.querySelector('[data-claim]');
+  if (claimAgain) claimAgain.addEventListener('click', () => { session.inviteError = null; checkInvite(); });
+
   if (!staff) return;
   const fail = (err) => toast(fb.authErrorText(err), { tone: 'error', duration: 8000 });
 
@@ -842,6 +1011,11 @@ export function renderAdmin(el, params) {
         const p = session.team && session.team.staff.find((x) => x.uid === ed.dataset.staffEdit);
         if (p) openStaffEditor(p);
       }
+      const ci = e.target.closest('[data-invite-cancel]');
+      if (ci) {
+        if (!confirm(`ยกเลิกคำเชิญของ ${ci.dataset.inviteCancel}?`)) return;
+        try { await fb.cancelInvite(ci.dataset.inviteCancel); toast('ยกเลิกคำเชิญแล้ว'); } catch (err) { fail(err); }
+      }
       const del = e.target.closest('[data-staff-del]');
       if (del) {
         const p = session.team && session.team.staff.find((x) => x.uid === del.dataset.staffDel);
@@ -853,18 +1027,52 @@ export function renderAdmin(el, params) {
     if (addForm) addForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = new FormData(addForm);
-      const uid = String(f.get('uid') || '').trim();
-      if (!uid || uid.includes('/')) { toast('กรุณากรอก UID ให้ถูกต้อง', { tone: 'error' }); return; }
-      if (session.team && session.team.staff.some((x) => x.uid === uid)) { toast('UID นี้เป็นผู้ดูแลอยู่แล้ว', { tone: 'error' }); return; }
+      const msg = addForm.querySelector('[data-add-msg]');
+      const showErr = (m) => { msg.innerHTML = `<p class="small" style="color:var(--critical)">${esc(m)}</p>`; };
+      const email = String(f.get('email') || '').trim().toLowerCase();
+      const name = String(f.get('name') || '').trim();
+      const roleV = String(f.get('role'));
+      const method = String(f.get('method') || 'create');
+      const competitions = roleV === 'organizer' ? [...addForm.querySelectorAll('[data-picker] input:checked')].map((i) => i.value) : [];
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showErr('กรุณากรอกอีเมลให้ถูกต้อง');
+      const team = session.team || { staff: [], invites: [] };
+      if (team.staff.some((x) => (x.email || '').toLowerCase() === email)) return showErr('อีเมลนี้เป็นผู้ดูแลอยู่แล้ว — แก้ไขสิทธิ์ได้ในรายชื่อด้านล่าง');
+      if (roleV === 'organizer' && !competitions.length && !confirm('ยังไม่ได้เลือกรายการที่มอบหมาย เพิ่มต่อหรือไม่?')) return;
+      const btn = addForm.querySelector('[data-add-submit]');
+      btn.disabled = true;
+      msg.innerHTML = '';
+      const done = () => { addForm.reset(); addForm.querySelector('[data-role-picker]').hidden = true; };
       try {
-        await fb.saveStaff(uid, {
-          email: String(f.get('email') || '').trim(), name: String(f.get('name') || '').trim(), role: String(f.get('role')), active: true,
-          competitions: [...addForm.querySelectorAll('[data-picker] input:checked')].map((i) => i.value),
-          addedBy: session.user.email || session.user.uid,
-        });
-        toast('เพิ่มผู้ดูแลแล้ว', { tone: 'success' });
-        addForm.reset();
-      } catch (err) { fail(err); }
+        if (method === 'invite') {
+          await fb.createInvite({ email, name, role: roleV, competitions });
+          done();
+          openResultDialog({ title: 'ส่งคำเชิญแล้ว', message: accessMessage({ email, name, role: roleV }) });
+        } else {
+          try {
+            const { password } = await fb.createStaffAccount({ email, name, role: roleV, competitions });
+            done();
+            openResultDialog({
+              title: 'สร้างบัญชีผู้ดูแลแล้ว',
+              note: 'รหัสผ่านนี้แสดงเพียงครั้งเดียว — คัดลอกหรือแชร์ข้อความด้านล่างให้ผู้ดูแลคนใหม่ก่อนปิดหน้าต่าง',
+              message: accessMessage({ email, name, role: roleV, password }),
+            });
+          } catch (err) {
+            if (err.code !== 'auth/email-already-in-use') throw err;
+            // มีบัญชีอยู่แล้ว (เช่น เคยสมัครเอง/ใช้ Google) → เปลี่ยนเป็นคำเชิญให้อัตโนมัติ
+            await fb.createInvite({ email, name, role: roleV, competitions });
+            done();
+            openResultDialog({
+              title: 'อีเมลนี้มีบัญชีอยู่แล้ว — ส่งคำเชิญแทน',
+              note: 'ผู้ใช้เข้าสู่ระบบด้วยบัญชีเดิมของอีเมลนี้ แล้วจะได้สิทธิ์ทันที',
+              message: accessMessage({ email, name, role: roleV }),
+            });
+          }
+        }
+      } catch (err) {
+        showErr(fb.authErrorText(err));
+      } finally {
+        btn.disabled = false;
+      }
     });
     return;
   }
